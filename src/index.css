@@ -1,0 +1,53 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --sangam-saffron: #ea580c;
+    --sangam-saffron-soft: #fff7ed;
+    --sangam-teal: #0f766e;
+    --sangam-teal-dark: #115e59;
+    --sangam-bg: #fffbf5;
+  }
+
+  html {
+    font-size: 16px;
+  }
+
+  body {
+    font-family: 'Inter', 'Noto Sans Telugu', 'Noto Sans Devanagari', system-ui, -apple-system, sans-serif;
+    font-size: 16px;
+    line-height: 1.55;
+    background-color: var(--sangam-bg);
+    color: #0f172a;
+  }
+
+  html[lang="te"] body,
+  html[lang="hi"] body {
+    line-height: 1.65;
+  }
+
+  h1, h2, h3, h4, .font-heading {
+    font-family: 'Poppins', 'Noto Sans Telugu', 'Noto Sans Devanagari', system-ui, sans-serif;
+    text-wrap: balance;
+  }
+}
+
+.high-contrast {
+  --sangam-bg: #ffffff;
+  filter: contrast(1.12);
+}
+
+.large-touch {
+  font-size: 1.08rem;
+}
+
+.large-touch button,
+.large-touch input,
+.large-touch select {
+  min-height: 48px;
+  font-size: 1.05rem;
+}
+
+.leaflet-container {
+  z-index: 1;
+}
