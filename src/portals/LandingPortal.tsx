@@ -19,17 +19,25 @@ import {
   CheckCircle2,
   EyeOff,
   Clock,
+  Mic,
+  Compass,
+  Headphones,
+  Activity,
 } from 'lucide-react';
 import { useSangam } from '@/context/SangamContext';
 import { Button, Card } from '@/components/ui/Primitives';
+import { ASSISTANT_ENABLED } from '@/lib/assistant/config';
+import { INTEL_ENABLED } from '@/lib/intel/config';
 import type { PortalTab } from '@/components/layout/AppShell';
 
 export function LandingPortal({
   onNavigate,
   onRunScenario,
+  onContactHelpdesk,
 }: {
   onNavigate: (tab: PortalTab) => void;
   onRunScenario: () => void;
+  onContactHelpdesk?: () => void;
 }) {
   const { t } = useTranslation();
   const {
@@ -117,6 +125,19 @@ export function LandingPortal({
       tint: 'bg-teal-50 text-teal-800 border-teal-200',
       hoverBorder: 'hover:border-teal-500',
     },
+    ...(INTEL_ENABLED
+      ? [
+          {
+            tab: 'intel' as PortalTab,
+            userId: 'user-control-01',
+            title: 'Event Intelligence Control Room',
+            desc: 'Unified map, crowd density, incident triage, ambulance routing, traffic diversions & edge CV health.',
+            icon: <Activity className="w-5 h-5" />,
+            tint: 'bg-orange-50 text-orange-700 border-orange-200',
+            hoverBorder: 'hover:border-orange-500',
+          },
+        ]
+      : []),
   ];
 
   const howSteps = [
@@ -154,10 +175,21 @@ export function LandingPortal({
             </p>
 
             <div className="pt-1 flex flex-wrap gap-3">
+              {ASSISTANT_ENABLED && (
+                <Button
+                  size="lg"
+                  variant="secondary"
+                  className="min-h-[52px] text-base font-extrabold shadow-lg"
+                  onClick={() => onNavigate('assistant')}
+                >
+                  <Mic className="w-5 h-5" />
+                  {t('assistant.talkTitle')}
+                </Button>
+              )}
               <Button
                 size="lg"
-                variant="secondary"
-                className="min-h-[46px]"
+                variant={ASSISTANT_ENABLED ? 'outline' : 'secondary'}
+                className={ASSISTANT_ENABLED ? 'min-h-[46px] bg-white/10 text-white border-white/30 hover:bg-white/20' : 'min-h-[46px]'}
                 onClick={() => openPortal('register', 'user-helpdesk-01')}
               >
                 <ClipboardPlus className="w-5 h-5" />
@@ -216,6 +248,56 @@ export function LandingPortal({
           </div>
         </div>
       </section>
+
+      {/* Pilgrim Assistant Entry Cards (behind ASSISTANT_ENABLED) */}
+      {ASSISTANT_ENABLED && (
+        <section aria-label="Pilgrim Voice & Facility Help" className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+          <button
+            type="button"
+            onClick={() => onNavigate('assistant')}
+            className="group text-left bg-gradient-to-br from-orange-50 to-amber-50 border-2 border-orange-300 hover:border-orange-500 rounded-2xl p-4 shadow-xs hover:shadow-md transition flex items-center gap-3.5 min-h-[96px] cursor-pointer"
+          >
+            <div className="w-12 h-12 rounded-2xl bg-orange-600 text-white flex items-center justify-center shrink-0 shadow">
+              <Mic className="w-6 h-6" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <h2 className="font-heading font-bold text-base text-slate-900">{t('assistant.talkTitle')}</h2>
+              <p className="text-xs text-slate-700">Voice & text in తెలుగు, हिन्दी, ଓଡ଼ିଆ, தமிழ், EN</p>
+            </div>
+            <ArrowRight className="w-4 h-4 text-orange-700 shrink-0 group-hover:translate-x-1 transition-transform" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('facilities')}
+            className="group text-left bg-gradient-to-br from-teal-50 to-emerald-50 border border-teal-200 hover:border-teal-500 rounded-2xl p-4 shadow-xs hover:shadow-md transition flex items-center gap-3.5 min-h-[96px] cursor-pointer"
+          >
+            <div className="w-12 h-12 rounded-2xl bg-teal-700 text-white flex items-center justify-center shrink-0 shadow">
+              <Compass className="w-6 h-6" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <h2 className="font-heading font-bold text-base text-slate-900">{t('assistant.findFacilities')}</h2>
+              <p className="text-xs text-slate-700">Ghats, drinking water, toilets, medical, parking map</p>
+            </div>
+            <ArrowRight className="w-4 h-4 text-teal-800 shrink-0 group-hover:translate-x-1 transition-transform" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => (onContactHelpdesk ? onContactHelpdesk() : onNavigate('assistant'))}
+            className="group text-left bg-white border border-slate-200 hover:border-teal-500 rounded-2xl p-4 shadow-xs hover:shadow-md transition flex items-center gap-3.5 min-h-[96px] cursor-pointer"
+          >
+            <div className="w-12 h-12 rounded-2xl bg-slate-800 text-white flex items-center justify-center shrink-0 shadow">
+              <Headphones className="w-6 h-6" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <h2 className="font-heading font-bold text-base text-slate-900">{t('assistant.contactHelpdesk')}</h2>
+              <p className="text-xs text-slate-700">Connect directly with a multilingual human volunteer</p>
+            </div>
+            <ArrowRight className="w-4 h-4 text-teal-800 shrink-0 group-hover:translate-x-1 transition-transform" />
+          </button>
+        </section>
+      )}
 
       {/* Four Clickable Role Portals (Visible at 1366x768 above the fold) */}
       <section aria-label="Role Portals" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">

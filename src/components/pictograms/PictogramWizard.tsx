@@ -82,9 +82,10 @@ export function PictogramWizard({
   };
 
   const handleTap = (item: (typeof PICTOGRAMS)[number]) => {
+    const safeLang = language === 'te' || language === 'hi' ? language : 'en';
     // Speaks in the volunteer's active UI language AND shows/plays calm message
-    const volunteerPhrase = item[language];
-    speakPhrase(volunteerPhrase, language);
+    const volunteerPhrase = item[safeLang];
+    speakPhrase(volunteerPhrase, safeLang);
     const exists = selected.some((s) => s.key === item.key);
     const next = exists
       ? selected.filter((s) => s.key !== item.key)
@@ -133,8 +134,8 @@ export function PictogramWizard({
                 <Icon className="w-6 h-6" />
                 <Volume2 className="w-4 h-4 opacity-70" />
               </div>
-              <div className="font-bold text-xs sm:text-sm leading-snug">{p[childLang]}</div>
-              <div className="text-[11px] opacity-80">Volunteer ({language.toUpperCase()}): {p[language]}</div>
+              <div className="font-bold text-xs sm:text-sm leading-snug">{p[childLang === 'te' || childLang === 'hi' ? childLang : 'en']}</div>
+              <div className="text-[11px] opacity-80">Volunteer ({language.toUpperCase()}): {p[language === 'te' || language === 'hi' ? language : 'en']}</div>
             </button>
           );
         })}

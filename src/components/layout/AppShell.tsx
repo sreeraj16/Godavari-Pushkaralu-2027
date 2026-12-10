@@ -17,12 +17,17 @@ import {
   SlidersHorizontal,
   ChevronDown,
   FlaskConical,
+  Mic,
+  MapPin,
+  Activity,
 } from 'lucide-react';
 import { useSangam } from '@/context/SangamContext';
 import { Button } from '@/components/ui/Primitives';
+import { ASSISTANT_ENABLED } from '@/lib/assistant/config';
+import { INTEL_ENABLED, isControlRole, isStaffRole } from '@/lib/intel/config';
 import type { LanguageCode } from '@/types/sangam';
 
-export type PortalTab = 'home' | 'register' | 'pilgrim' | 'volunteer' | 'command';
+export type PortalTab = 'home' | 'register' | 'pilgrim' | 'volunteer' | 'command' | 'assistant' | 'facilities' | 'intel';
 
 const IS_DEMO_MODE =
   import.meta.env.VITE_DEMO_MODE === 'true' ||
@@ -77,6 +82,12 @@ export function AppShell({
 
   const navItems: Array<{ id: PortalTab; label: string; shortLabel: string; icon: React.ReactNode; visible: boolean }> = [
     { id: 'home', label: t('nav.home'), shortLabel: t('nav.home'), icon: <Home className="w-4 h-4" />, visible: !kioskMode },
+    ...(ASSISTANT_ENABLED
+      ? [
+          { id: 'assistant' as PortalTab, label: t('nav.assistant'), shortLabel: 'SANGAM AI', icon: <Mic className="w-4 h-4" />, visible: !kioskMode },
+          { id: 'facilities' as PortalTab, label: t('nav.facilities'), shortLabel: 'Facilities', icon: <MapPin className="w-4 h-4" />, visible: !kioskMode },
+        ]
+      : []),
     { id: 'register', label: t('nav.register'), shortLabel: t('nav.register'), icon: <ClipboardPlus className="w-4 h-4" />, visible: true },
     {
       id: 'pilgrim',
@@ -90,15 +101,26 @@ export function AppShell({
       label: t('nav.volunteer'),
       shortLabel: t('nav.volunteer').split('/')[0].trim(),
       icon: <UserCheck className="w-4 h-4" />,
-      visible: !kioskMode && Boolean(user && ['volunteer', 'helpdesk', 'police', 'admin'].includes(user.role)),
+      visible: !kioskMode && Boolean(user && (INTEL_ENABLED ? isStaffRole(user.role) : ['volunteer', 'helpdesk', 'police', 'admin'].includes(user.role))),
     },
     {
       id: 'command',
       label: t('nav.command'),
       shortLabel: t('nav.command').split('/')[0].trim(),
       icon: <Shield className="w-4 h-4" />,
-      visible: !kioskMode && Boolean(user && ['helpdesk', 'police', 'admin'].includes(user.role)),
+      visible: !kioskMode && Boolean(user && ['helpdesk', 'police', 'admin', 'event_admin', 'control_room'].includes(user.role)),
     },
+    ...(INTEL_ENABLED
+      ? [
+          {
+            id: 'intel' as PortalTab,
+            label: 'Control Room',
+            shortLabel: 'Control',
+            icon: <Activity className="w-4 h-4" />,
+            visible: !kioskMode && Boolean(user && isControlRole(user.role)),
+          },
+        ]
+      : []),
   ];
 
   const visibleNav = navItems.filter((n) => n.visible);
@@ -149,7 +171,7 @@ export function AppShell({
                 role="group"
                 aria-label="Language switcher"
               >
-                {(['te', 'hi', 'en'] as LanguageCode[]).map((code) => (
+                {(ASSISTANT_ENABLED ? (['te', 'hi', 'or', 'ta', 'en'] as LanguageCode[]) : (['te', 'hi', 'en'] as LanguageCode[])).map((code) => (
                   <button
                     key={code}
                     type="button"
@@ -159,7 +181,7 @@ export function AppShell({
                       language === code ? 'bg-orange-500 text-white' : 'text-teal-100 hover:text-white'
                     }`}
                   >
-                    {code === 'te' ? 'తెలుగు' : code === 'hi' ? 'हिन्दी' : 'EN'}
+                    {code === 'te' ? 'తెలుగు' : code === 'hi' ? 'हिन्दी' : code === 'or' ? 'ଓଡ଼ିଆ' : code === 'ta' ? 'தமிழ்' : 'EN'}
                   </button>
                 ))}
               </div>

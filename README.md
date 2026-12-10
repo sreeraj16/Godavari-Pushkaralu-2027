@@ -52,3 +52,56 @@ npm run build
 - **Web NFC Writer/Reader**: Uses browser Web NFC where supported and falls back to a clearly labelled simulated NFC notice.
 - **Camp-Local LAN Sync Hub**: Implemented as a real local Node server (`server/index.mjs`) for local camp/demo sync.
 - **Crowd Hotspot Heatmap & Helpdesk Load Balancing**: Visualized overlays and advisory routing tagged `P2`.
+- **WhatsApp & Phone Call Voice Assistant Simulators**: Clearly labelled `WHATSAPP SIMULATOR` and `CALL SIMULATOR` calling the shared `/api/webhooks/whatsapp` and `/api/webhooks/voice` pipeline when Twilio credentials are omitted.
+
+---
+
+## SANGAM Voice Assistant Module (Multilingual Pilgrim Information)
+Controlled by `ASSISTANT_ENABLED` / `VITE_ASSISTANT_ENABLED`. When `false`, the app behaves identically to the core reunification release.
+
+### Supported Languages
+- **Required**: Telugu (`తెలుగు`), Hindi (`हिन्दी`), Odia (`ଓଡ଼ିଆ`), Tamil (`தமிழ்`), English (`EN`) with Noto Sans fonts (`line-height: 1.65` for Indic scripts).
+- **Optional**: Kannada (`ಕನ್ನಡ`), Bengali (`বাংলা`).
+- Graceful text + icon fallback notice whenever Web Speech Recognition or Synthesis is unavailable (e.g., Odia on most browsers).
+
+### Additional Environment Variables
+See `.env.example` for all keys:
+- `ASSISTANT_ENABLED`, `VITE_ASSISTANT_ENABLED` (`true` / `false`)
+- `GEMINI_API_KEY` (server / Supabase Edge Functions only — never exposed to frontend)
+- `EMBEDDING_MODEL` (default `text-embedding-004`), `CONFIDENCE_THRESHOLD` (default `0.62`)
+- `EMERGENCY_NUMBERS` (default `112,108,100,1098`)
+- Optional Twilio credentials: `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_WHATSAPP_FROM`, `TWILIO_VOICE_NUMBER`
+
+### Supabase Assistant Migrations & Edge Functions
+1. Apply `supabase/migrations/0002_assistant_schema.sql` (enables `pgvector`, adds 10 tables with RLS and audit triggers) and `supabase/seed_assistant.sql` (demo facilities & 40 multilingual verified FAQs, clearly tagged `is_demo=true`).
+2. Deploy Edge Functions: `assistant-query`, `assistant-embed`, `whatsapp-webhook`, `voice-webhook`.
+
+### Voice Assistant Demo Script
+1. Open **Talk to SANGAM**, choose **हिन्दी**, tap the mic (or type) *"नज़दीकी मेडिकल कैंप कहाँ है?"* -> spoken/text answer with distance, map link, source, and verified date.
+2. Switch to **ଓଡ଼ିଆ** (graceful voice fallback notice shown), ask *"ଘାଟ ସ୍ନାନ ସମୟ କଣ?"* -> verified Odia ghat timings with source citation.
+3. Ask an out-of-scope question in **தமிழ்** -> assistant refuses to guess and escalates; volunteer claims and replies in **Volunteer / Help Desk → 5. Assistant Queries**; pilgrim sees *"A volunteer is helping you"* and the reply live.
+4. Ask *"mera bachcha kho gaya"* -> calm guidance, nearest Help Point, and consent-based draft request (`assistant-originated, needs human verification`) without creating any automatic missing-person case.
+5. Toggle **OFFLINE** in the header -> ask *"Where is drinking water?"* or *"ghat timings"* -> answered from the Dexie **Offline answers** FAQ pack.
+6. Sign in as **Admin** → **Police / Admin** → **Analytics & Gaps** -> click **Add Verified Answer** on the unanswered question; re-asking now succeeds with the new verified citation.
+
+---
+
+## SANGAM Event Intelligence Extension (Crowd, Incident, Ambulance, Traffic & Alerts)
+Controlled by `INTEL_ENABLED`, `CROWD_ENABLED`, `TRAFFIC_ENABLED`, `AMBULANCE_ENABLED` (`VITE_*` equivalents for UI). When `false`, SANGAM behaves identically to its base release.
+
+### Implemented vs. Simulated vs. Pending Hardware Status
+- **Implemented (Real)**:
+  - PostGIS spatial schema (`supabase/migrations/0003_intel_schema.sql`), extended `user_role` RLS (`medical_team`, `traffic_officer`, `control_room`, `event_admin`), `audit_logs` triggers.
+  - SharedEventContract v1 (`schema_version: 1`) + transactional `event_outbox` with exponential backoff + jitter, `event_dead_letter`, and idempotency keys.
+  - Rule-based incident classification, priority scoring with aging, human non-downgrade guard, auto-detected confirmation workflow, responder recommendations, and offline field incident reporting via Dexie.
+  - Alert engine with geographic/role targeting, delivery tracking, acknowledgement, escalation, and non-critical dedupe (critical alerts never suppressed).
+  - Road-network Dijkstra/A* ambulance routing avoiding confirmed blocked roads and penalizing congested corridors, with human-approved dispatch.
+  - Optional Jaro-Winkler + Unicode NFKC fuzzy name helper and synthetic matcher evaluation in `src/lib/matching/matcher.ts`.
+  - `/edge` local Python FastAPI + OpenCV + YOLOv8n + ByteTrack + Farneback optical flow + bounded SQLite buffer + real laptop benchmark runner (`edge/benchmark.py`).
+- **Simulated (Clearly Labelled `SIMULATED` in UI)**:
+  - Synthetic demo seed (`server/intelSeed.mjs` / `supabase/seed_intel.sql`, `is_demo=true`): 4 monitoring zones (2 uncalibrated), 6 roads, 5 GPS-simulated ambulances, 20 incidents, crowd time series, and alerts.
+  - Simulated SMS alert delivery (`sms_simulated` channel unless `SMS_GATEWAY_URL`/`SMS_GATEWAY_KEY` are configured).
+  - Ambulance GPS movement simulator (`Step GPS Simulator`).
+- **Known Limitations / Pending External Dependencies**:
+  - Live camera RTSP feeds and real laptop YOLOv8n inference depend on starting the local `/edge` Python service with `ultralytics` and video/RTSP input; when unavailable, UI and `/edge` explicitly display `unavailable` / `not evaluated` without fabricating outputs.
+  - OSRM external routing requires a live `OSRM_URL` reachable from the backend; local road-graph Dijkstra fallback handles routing deterministically offline/locally.

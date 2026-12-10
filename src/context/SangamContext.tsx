@@ -33,6 +33,9 @@ import type {
   Volunteer,
   Wristband,
 } from '@/types/sangam';
+import { ASSISTANT_ENABLED } from '@/lib/assistant/config';
+import { syncAssistantOfflinePack } from '@/lib/assistant/client';
+import type { OfflineFaqEntry, PilgrimFacility } from '@/types/assistant';
 
 export interface ToastMessage {
   id: string;
@@ -80,6 +83,10 @@ interface SangamContextValue {
   notifications: NotificationItem[];
   lostItems: LostItem[];
   outbox: OutboxItem[];
+  offlineFaqs: OfflineFaqEntry[];
+  facilities: PilgrimFacility[];
+  activePoleCode: string;
+  setActivePoleCode: (poleCode: string) => void;
   publicStats: {
     registered_count: number;
     active_cases_count: number;
@@ -106,6 +113,7 @@ export function SangamProvider({ children }: { children: React.ReactNode }) {
   const [largeTouch, setLargeTouch] = useState(false);
   const [highContrast, setHighContrast] = useState(false);
   const [kioskMode, setKioskMode] = useState(false);
+  const [activePoleCode, setActivePoleCodeState] = useState<string>(() => localStorage.getItem('sangam_active_pole') || '');
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [publicStats, setPublicStats] = useState({
     registered_count: 0,
@@ -155,6 +163,14 @@ export function SangamProvider({ children }: { children: React.ReactNode }) {
   const notifications = useLiveQuery(() => offlineDb.notifications.orderBy('created_at').reverse().toArray(), [], []) ?? [];
   const lostItems = useLiveQuery(() => offlineDb.lost_items.orderBy('created_at').reverse().toArray(), [], []) ?? [];
   const outbox = useLiveQuery(() => offlineDb.outbox.toArray(), [], []) ?? [];
+  const offlineFaqs = useLiveQuery(() => offlineDb.offline_faqs.toArray(), [], []) ?? [];
+  const facilities = useLiveQuery(() => offlineDb.pilgrim_facilities.toArray(), [], []) ?? [];
+
+  const setActivePoleCode = useCallback((poleCode: string) => {
+    setActivePoleCodeState(poleCode);
+    if (poleCode) localStorage.setItem('sangam_active_pole', poleCode);
+    else localStorage.removeItem('sangam_active_pole');
+  }, []);
 
   const refreshData = useCallback(async () => {
     setLoading(true);
@@ -162,6 +178,9 @@ export function SangamProvider({ children }: { children: React.ReactNode }) {
       const payload = await syncBootstrapToDexie(user, simulatedOffline);
       if (payload.stats) {
         setPublicStats(payload.stats);
+      }
+      if (ASSISTANT_ENABLED) {
+        await syncAssistantOfflinePack(simulatedOffline);
       }
     } finally {
       setLoading(false);
@@ -497,6 +516,10 @@ export function SangamProvider({ children }: { children: React.ReactNode }) {
         notifications,
         lostItems,
         outbox,
+        offlineFaqs,
+        facilities,
+        activePoleCode,
+        setActivePoleCode,
         publicStats,
         createMissingReport,
         createFoundReport,

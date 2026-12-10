@@ -1,9 +1,18 @@
-export type UserRole = 'pilgrim' | 'volunteer' | 'helpdesk' | 'police' | 'admin';
+export type UserRole =
+  | 'pilgrim'
+  | 'volunteer'
+  | 'helpdesk'
+  | 'police'
+  | 'admin'
+  | 'medical_team'
+  | 'traffic_officer'
+  | 'control_room'
+  | 'event_admin';
 export type AgeGroup = 'child' | 'adult' | 'elderly';
 export type CaseStatus = 'missing' | 'found' | 'matched' | 'verifying' | 'reunited' | 'closed';
 export type PriorityLevel = 'normal' | 'high' | 'critical' | 'golden_hour_escalated';
 export type EscalationTier = 'local_desk' | 'regional_coordinator' | 'central_command' | 'police';
-export type LanguageCode = 'en' | 'te' | 'hi';
+export type LanguageCode = 'en' | 'te' | 'hi' | 'or' | 'ta' | 'kn' | 'bn';
 
 export interface AuthUser {
   id: string;
@@ -373,7 +382,7 @@ export interface OutboxItem {
   idempotency_key: string;
   device_id: string;
   helpdesk_id?: string;
-  entity_type: 'missing_reports' | 'found_reports' | 'case_updates' | 'wristband_scans';
+  entity_type: 'missing_reports' | 'found_reports' | 'case_updates' | 'wristband_scans' | 'incidents';
   entity_id: string;
   operation: 'upsert' | 'status_update' | 'scan_resolve';
   payload: Record<string, unknown>;

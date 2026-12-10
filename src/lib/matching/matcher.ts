@@ -423,3 +423,101 @@ export function detectDuplicateMissingReports(
 
   return duplicates;
 }
+
+/**
+ * Optional 3H helper: Unicode NFKC normalization + Jaro-Winkler fuzzy name similarity.
+ * Used for synthetic evaluation & duplicate/ranked hints only; NEVER auto-confirms or reunifies.
+ */
+export function normalizeUnicodeName(name?: string): string {
+  if (!name) return '';
+  return name
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function jaroWinklerSimilarity(rawA?: string, rawB?: string): number {
+  const a = normalizeUnicodeName(rawA);
+  const b = normalizeUnicodeName(rawB);
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+
+  const maxDist = Math.max(0, Math.floor(Math.max(a.length, b.length) / 2) - 1);
+  const matchA = new Array(a.length).fill(false);
+  const matchB = new Array(b.length).fill(false);
+  let matches = 0;
+
+  for (let i = 0; i < a.length; i++) {
+    const start = Math.max(0, i - maxDist);
+    const end = Math.min(i + maxDist + 1, b.length);
+    for (let j = start; j < end; j++) {
+      if (!matchB[j] && a[i] === b[j]) {
+        matchA[i] = true;
+        matchB[j] = true;
+        matches++;
+        break;
+      }
+    }
+  }
+  if (matches === 0) return 0;
+
+  let t = 0;
+  let k = 0;
+  for (let i = 0; i < a.length; i++) {
+    if (!matchA[i]) continue;
+    while (!matchB[k]) k++;
+    if (a[i] !== b[k]) t++;
+    k++;
+  }
+  const jaro = (matches / a.length + matches / b.length + (matches - t / 2) / matches) / 3;
+  let prefix = 0;
+  for (let i = 0; i < Math.min(4, a.length, b.length); i++) {
+    if (a[i] === b[i]) prefix++;
+    else break;
+  }
+  return Number((jaro + prefix * 0.1 * (1 - jaro)).toFixed(3));
+}
+
+export interface SyntheticMatcherEvalReport {
+  dataset_label: 'SYNTHETIC_EVALUATION_ONLY';
+  total_cases: number;
+  top_k_precision: number;
+  recall: number;
+  false_match_rate: number;
+}
+
+export function evaluateMatcherOnSyntheticCases(
+  missing: MissingReport[],
+  found: FoundReport[],
+  pilgrims: Map<string, Pilgrim>,
+  groundTruthPairs: Array<{ missing_id: string; found_id: string }>,
+  topK = 3
+): SyntheticMatcherEvalReport {
+  const candidates = computeMatchCandidates(missing, found, pilgrims);
+  const truthSet = new Set(groundTruthPairs.map((p) => `${p.missing_id}|${p.found_id}`));
+  let truePositives = 0;
+  let totalSuggestedTopK = 0;
+  let falseMatches = 0;
+
+  for (const m of missing) {
+    const top = candidates.filter((c) => c.missing_report_id === m.id).slice(0, topK);
+    totalSuggestedTopK += top.length;
+    for (const c of top) {
+      if (truthSet.has(`${c.missing_report_id}|${c.found_report_id}`)) {
+        truePositives++;
+      } else {
+        falseMatches++;
+      }
+    }
+  }
+
+  return {
+    dataset_label: 'SYNTHETIC_EVALUATION_ONLY',
+    total_cases: groundTruthPairs.length,
+    top_k_precision: totalSuggestedTopK > 0 ? Number((truePositives / totalSuggestedTopK).toFixed(3)) : 0,
+    recall: groundTruthPairs.length > 0 ? Number((truePositives / groundTruthPairs.length).toFixed(3)) : 0,
+    false_match_rate: totalSuggestedTopK > 0 ? Number((falseMatches / totalSuggestedTopK).toFixed(3)) : 0,
+  };
+}

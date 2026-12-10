@@ -19,6 +19,8 @@ import type {
   Volunteer,
   Wristband,
 } from '@/types/sangam';
+import type { OfflineFaqEntry, PilgrimFacility, SupportedLanguage } from '@/types/assistant';
+import type { Incident, IntelAlert } from '@/types/intel';
 
 /**
  * SANGAM Offline-First IndexedDB Store (Dexie).
@@ -46,6 +48,11 @@ export class SangamOfflineDB extends Dexie {
   lost_items!: Table<LostItem, string>;
   token_cache!: Table<CachedBandToken, string>;
   outbox!: Table<OutboxItem, string>;
+  offline_faqs!: Table<OfflineFaqEntry, string>;
+  pilgrim_facilities!: Table<PilgrimFacility, string>;
+  supported_languages!: Table<SupportedLanguage, string>;
+  intel_incidents!: Table<Incident, string>;
+  intel_alerts!: Table<IntelAlert, string>;
 
   constructor() {
     super('sangam_pushkaralu_2027');
@@ -68,6 +75,15 @@ export class SangamOfflineDB extends Dexie {
       lost_items: 'id, helpdesk_id, status, created_at',
       token_cache: 'token, short_code, pilgrim_id',
       outbox: 'id, idempotency_key, synced, entity_type, client_timestamp',
+    });
+    this.version(2).stores({
+      offline_faqs: 'id, topic',
+      pilgrim_facilities: 'id, type, ghat_name, linked_helpdesk_id',
+      supported_languages: 'code, enabled',
+    });
+    this.version(3).stores({
+      intel_incidents: 'id, code, category, severity, status, created_at',
+      intel_alerts: 'id, severity, status, critical, created_at',
     });
   }
 }

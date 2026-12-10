@@ -19,6 +19,8 @@ import { Button, Card, Input, Select, SimulatedBadge, StatusChip } from '@/compo
 import { LiveGhatMap } from '@/components/map/LiveGhatMap';
 import { hubFetch } from '@/lib/backend/client';
 import { downloadPoliceExportCsv, downloadPoliceExportPdf } from '@/lib/pdf/generators';
+import { ASSISTANT_ENABLED } from '@/lib/assistant/config';
+import { AdminAssistantManager } from '@/components/assistant/AdminAssistantManager';
 import type { EscalationTier } from '@/types/sangam';
 
 export function PoliceAdminPortal() {
@@ -448,6 +450,8 @@ export function PoliceAdminPortal() {
           </div>
         </Card>
       </div>
+
+      {ASSISTANT_ENABLED && <AdminAssistantManager />}
     </div>
   );
 }

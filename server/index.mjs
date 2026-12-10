@@ -11,6 +11,35 @@ import {
   generateShortCode,
   signBandToken,
 } from './seedData.mjs';
+import {
+  INITIAL_UNANSWERED,
+  KNOWLEDGE_DOCUMENTS,
+  OFFICIAL_SOURCES,
+  PILGRIM_FACILITIES,
+  SUPPORTED_LANGUAGES,
+} from './assistantSeed.mjs';
+import {
+  findNearestFacilities,
+  generateGeminiEmbedding,
+  redactPii,
+  resolveUserCoordinates,
+  runAssistantQuery,
+  submitMissingPersonConsentDraft,
+} from './assistantPipeline.mjs';
+import { buildIntelSeedData } from './intelSeed.mjs';
+import {
+  computeIncidentPriorityScore,
+  createIncidentRecord,
+  createIntelAlert,
+  enqueueOutboxEvent,
+  ingestCrowdEvent,
+  ingestTrafficEvent,
+  processOutboxEvents,
+  rankAmbulancesForIncident,
+  recommendIncidentAssignee,
+  stepAmbulanceSimulator,
+  validateSharedEvent,
+} from './intelEngine.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.join(__dirname, 'data');
@@ -44,6 +73,18 @@ async function initServer() {
   if (fs.existsSync(DB_PATH)) {
     try {
       db = JSON.parse(fs.readFileSync(DB_PATH, 'utf8'));
+      if (!db.supported_languages) db.supported_languages = SUPPORTED_LANGUAGES;
+      if (!db.official_information_sources) db.official_information_sources = OFFICIAL_SOURCES;
+      if (!db.knowledge_documents) db.knowledge_documents = KNOWLEDGE_DOCUMENTS;
+      if (!db.pilgrim_facilities) db.pilgrim_facilities = PILGRIM_FACILITIES;
+      if (!db.assistant_conversations) db.assistant_conversations = [];
+      if (!db.assistant_messages) db.assistant_messages = [];
+      if (!db.assistant_escalations) db.assistant_escalations = [];
+      if (!db.assistant_feedback) db.assistant_feedback = [];
+      if (!db.assistant_unanswered) db.assistant_unanswered = INITIAL_UNANSWERED;
+      if (!db.monitoring_zones) {
+        Object.assign(db, buildIntelSeedData());
+      }
     } catch {
       db = await buildInitialDatabase(PRIVATE_KEY_HEX);
       saveDb();
@@ -70,11 +111,32 @@ function getRequestUser(req) {
 }
 
 function isStaff(user) {
-  return Boolean(user && ['volunteer', 'helpdesk', 'police', 'admin'].includes(user.role));
+  return Boolean(
+    user &&
+      [
+        'volunteer',
+        'helpdesk',
+        'police',
+        'admin',
+        'medical_team',
+        'traffic_officer',
+        'control_room',
+        'event_admin',
+      ].includes(user.role)
+  );
 }
 
 function isSeniorStaff(user) {
-  return Boolean(user && ['helpdesk', 'police', 'admin'].includes(user.role));
+  return Boolean(user && ['helpdesk', 'police', 'admin', 'control_room', 'event_admin'].includes(user.role));
+}
+
+function isControlStaff(user) {
+  return Boolean(
+    user &&
+      ['helpdesk', 'police', 'admin', 'medical_team', 'traffic_officer', 'control_room', 'event_admin'].includes(
+        user.role
+      )
+  );
 }
 
 function logAudit(entry) {
@@ -132,10 +194,27 @@ function sendJson(res, status, data) {
   res.writeHead(status, {
     'Content-Type': 'application/json',
     'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-sangam-user-id',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-sangam-user-id, x-edge-device-key',
     'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
   });
   res.end(JSON.stringify(data));
+}
+
+function sendXml(res, status, xml) {
+  res.writeHead(status, {
+    'Content-Type': 'text/xml',
+    'Access-Control-Allow-Origin': '*',
+  });
+  res.end(xml);
+}
+
+function escapeXml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
 }
 
 function readBody(req) {
@@ -147,6 +226,11 @@ function readBody(req) {
     });
     req.on('end', () => {
       if (!raw) return resolve({});
+      const ct = req.headers['content-type'] || '';
+      if (ct.includes('application/x-www-form-urlencoded')) {
+        const params = new URLSearchParams(raw);
+        return resolve(Object.fromEntries(params.entries()));
+      }
       try {
         resolve(JSON.parse(raw));
       } catch (e) {
@@ -181,7 +265,11 @@ async function handleRequest(req, res) {
     }
 
     if (pathname === '/api/auth/users' && req.method === 'GET') {
-      return sendJson(res, 200, { users: DEMO_USERS });
+      const intelEnabled = process.env.INTEL_ENABLED !== 'false';
+      const users = intelEnabled
+        ? DEMO_USERS
+        : DEMO_USERS.filter((u) => ['pilgrim', 'volunteer', 'helpdesk', 'police', 'admin'].includes(u.role));
+      return sendJson(res, 200, { users });
     }
 
     if (pathname === '/api/auth/login' && req.method === 'POST') {
@@ -1050,6 +1138,16 @@ async function handleRequest(req, res) {
           if (!db.case_updates.some((u) => u.idempotency_key === item.idempotency_key)) {
             db.case_updates.unshift(item.payload);
           }
+        } else if (item.entity_type === 'incidents') {
+          if (!db.incidents) db.incidents = [];
+          const existing = db.incidents.find((inc) => inc.id === item.entity_id);
+          if (!existing) {
+            createIncidentRecord(db, item.payload, user.full_name, {
+              logAudit: (e) => logAudit({ actor_id: user.id, actor_role: user.role, actor_name: user.full_name, ...e }),
+            });
+          } else {
+            Object.assign(existing, item.payload, { updated_at: new Date().toISOString() });
+          }
         }
 
         db.sync_queue.unshift({
@@ -1346,6 +1444,1066 @@ async function handleRequest(req, res) {
       db = await buildInitialDatabase(PRIVATE_KEY_HEX);
       saveDb();
       return sendJson(res, 200, { reset: true });
+    }
+
+    // =========================================================================
+    // SANGAM VOICE ASSISTANT MODULE ENDPOINTS (Behind ASSISTANT_ENABLED)
+    // =========================================================================
+    const assistantEnabled = process.env.ASSISTANT_ENABLED !== 'false';
+    if (
+      assistantEnabled &&
+      (pathname.startsWith('/api/assistant/') ||
+        pathname.startsWith('/api/facilities') ||
+        pathname.startsWith('/api/webhooks/'))
+    ) {
+      if (pathname === '/api/assistant/config' && req.method === 'GET') {
+        return sendJson(res, 200, {
+          enabled: assistantEnabled,
+          twilio_configured: Boolean(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN),
+          gemini_configured: Boolean(process.env.GEMINI_API_KEY),
+          emergency_numbers: (process.env.EMERGENCY_NUMBERS || '112,108,100,1098').split(',').map((s) => s.trim()),
+          languages: db.supported_languages || SUPPORTED_LANGUAGES,
+        });
+      }
+
+      if (pathname === '/api/assistant/offline-pack' && req.method === 'GET') {
+        const now = new Date();
+        const sourcesMap = new Map((db.official_information_sources || []).map((s) => [s.id, s]));
+        const verifiedDocs = (db.knowledge_documents || [])
+          .filter((d) => d.status === 'verified' && (!d.valid_until || new Date(d.valid_until) > now))
+          .slice(0, 30)
+          .map((d) => ({
+            id: d.id,
+            topic: d.topic,
+            title_i18n: d.title_i18n,
+            body_i18n: d.body_i18n,
+            source_name: sourcesMap.get(d.source_id)?.name || 'Official Bulletin',
+            verified_at: (d.verified_at || '2026-12-01').slice(0, 10),
+            is_demo: Boolean(d.is_demo),
+          }));
+        return sendJson(res, 200, {
+          faqs: verifiedDocs,
+          facilities: db.pilgrim_facilities || [],
+          languages: db.supported_languages || SUPPORTED_LANGUAGES,
+          sources: db.official_information_sources || [],
+        });
+      }
+
+      if (pathname === '/api/assistant/query' && req.method === 'POST') {
+        const body = await readBody(req);
+        const result = await runAssistantQuery(db, body, {
+          logAudit: (entry) => logAudit({ actor_id: user?.id, actor_role: user?.role || 'pilgrim', actor_name: user?.full_name || 'Pilgrim', ...entry }),
+        });
+        saveDb();
+        return sendJson(res, 200, result);
+      }
+
+      if (pathname === '/api/assistant/consent-helpdesk' && req.method === 'POST') {
+        const body = await readBody(req);
+        if (!body.consent_given) {
+          return sendJson(res, 400, { error: 'Explicit user consent is required before creating a helpdesk assistance draft' });
+        }
+        const result = submitMissingPersonConsentDraft(db, body, {
+          logAudit: (entry) => logAudit({ actor_id: user?.id, actor_role: user?.role || 'pilgrim', actor_name: user?.full_name || 'Pilgrim', ...entry }),
+        });
+        saveDb();
+        return sendJson(res, 201, result);
+      }
+
+      if (pathname.startsWith('/api/assistant/conversation/') && req.method === 'GET') {
+        const convId = pathname.split('/').pop();
+        const conv = (db.assistant_conversations || []).find((c) => c.id === convId);
+        if (!conv) return sendJson(res, 404, { error: 'Conversation not found' });
+        const messages = (db.assistant_messages || []).filter((m) => m.conversation_id === convId);
+        const escalation = (db.assistant_escalations || []).find((e) => e.conversation_id === convId);
+        return sendJson(res, 200, { conversation: conv, messages, escalation });
+      }
+
+      if (pathname === '/api/assistant/feedback' && req.method === 'POST') {
+        const body = await readBody(req);
+        if (!body.message_id) return sendJson(res, 400, { error: 'message_id required' });
+        const fb = {
+          id: `fb-${crypto.randomUUID().slice(0, 8)}`,
+          message_id: body.message_id,
+          helpful: Boolean(body.helpful),
+          comment: body.comment ? redactPii(String(body.comment)) : undefined,
+          created_at: new Date().toISOString(),
+        };
+        db.assistant_feedback.unshift(fb);
+        saveDb();
+        return sendJson(res, 201, { feedback: fb });
+      }
+
+      // Facilities lookup (public read of verified, unexpired rows)
+      if (pathname === '/api/facilities' && req.method === 'GET') {
+        const typeFilter = url.searchParams.get('type') || undefined;
+        const poleCode = url.searchParams.get('pole_code') || undefined;
+        const latParam = url.searchParams.get('lat');
+        const lngParam = url.searchParams.get('lng');
+        const ghatName = url.searchParams.get('ghat_name') || undefined;
+        const coords = resolveUserCoordinates(db, {
+          lat: latParam ? Number(latParam) : undefined,
+          lng: lngParam ? Number(lngParam) : undefined,
+          pole_code: poleCode,
+          ghat_name: ghatName,
+        });
+        const facilities = findNearestFacilities(db, {
+          type: typeFilter,
+          lat: coords.lat,
+          lng: coords.lng,
+          limit: 50,
+        });
+        return sendJson(res, 200, { facilities, origin: coords, sources: db.official_information_sources || [] });
+      }
+
+      if (pathname === '/api/facilities' && req.method === 'POST') {
+        if (!user || user.role !== 'admin') return sendJson(res, 403, { error: 'Admin required' });
+        const body = await readBody(req);
+        const fac = {
+          id: `fac-${crypto.randomUUID().slice(0, 8)}`,
+          event_id: EVENT_ID,
+          type: body.type || 'help_point',
+          name_i18n: body.name_i18n || { en: body.name || 'New Facility' },
+          lat: Number(body.lat || 17.0005),
+          lng: Number(body.lng || 81.7704),
+          ghat_name: body.ghat_name || 'Pushkar Ghat',
+          services: body.services || [],
+          accessibility: body.accessibility || { wheelchair: true },
+          linked_helpdesk_id: body.linked_helpdesk_id || undefined,
+          nearest_pole_id: body.nearest_pole_id || undefined,
+          source_id: body.source_id || 'src-demo-01',
+          is_demo: Boolean(body.is_demo ?? true),
+          opens: body.opens || '04:00',
+          closes: body.closes || '22:00',
+          status: body.status || 'open',
+        };
+        db.pilgrim_facilities.unshift(fac);
+        logAudit({
+          actor_id: user.id,
+          actor_role: user.role,
+          actor_name: user.full_name,
+          action: 'facility_created',
+          target_table: 'pilgrim_facilities',
+          target_id: fac.id,
+        });
+        saveDb();
+        return sendJson(res, 201, { facility: fac });
+      }
+
+      if (pathname.startsWith('/api/facilities/') && req.method === 'PATCH') {
+        if (!user || !isSeniorStaff(user)) return sendJson(res, 403, { error: 'Senior staff required' });
+        const id = pathname.split('/').pop();
+        const fac = (db.pilgrim_facilities || []).find((f) => f.id === id);
+        if (!fac) return sendJson(res, 404, { error: 'Facility not found' });
+        const patch = await readBody(req);
+        Object.assign(fac, patch, { updated_at: new Date().toISOString() });
+        logAudit({
+          actor_id: user.id,
+          actor_role: user.role,
+          actor_name: user.full_name,
+          action: 'facility_updated',
+          target_table: 'pilgrim_facilities',
+          target_id: fac.id,
+          metadata: { status: fac.status },
+        });
+        saveDb();
+        return sendJson(res, 200, { facility: fac });
+      }
+
+      // Knowledge Documents (public sees ONLY verified & unexpired; Admin/Police see all)
+      if (pathname === '/api/assistant/knowledge' && req.method === 'GET') {
+        const canSeeDrafts = user && ['admin', 'police'].includes(user.role);
+        const now = new Date();
+        const docs = (db.knowledge_documents || []).filter((d) => {
+          if (canSeeDrafts) return true;
+          return d.status === 'verified' && (!d.valid_until || new Date(d.valid_until) > now);
+        });
+        return sendJson(res, 200, {
+          documents: docs,
+          sources: db.official_information_sources || [],
+        });
+      }
+
+      if (pathname === '/api/assistant/knowledge' && req.method === 'POST') {
+        if (!user || user.role !== 'admin') return sendJson(res, 403, { error: 'Admin required' });
+        const body = await readBody(req);
+        const nowIso = new Date().toISOString();
+        const docText = [body.topic, ...Object.values(body.title_i18n || {}), ...Object.values(body.body_i18n || {})].join('\n');
+        const embedding = await generateGeminiEmbedding(docText);
+        const doc = {
+          id: `kd-${crypto.randomUUID().slice(0, 8)}`,
+          event_id: EVENT_ID,
+          topic: body.topic || 'other',
+          title_i18n: body.title_i18n || { en: 'Untitled' },
+          body_i18n: body.body_i18n || { en: '' },
+          source_id: body.source_id || 'src-demo-01',
+          status: body.status || 'draft',
+          verified_by: body.status === 'verified' ? user.id : undefined,
+          verified_at: body.status === 'verified' ? nowIso : undefined,
+          valid_until: body.valid_until || '2027-08-05T23:59:59Z',
+          embedding: embedding || undefined,
+          is_demo: Boolean(body.is_demo ?? false),
+          created_at: nowIso,
+          updated_at: nowIso,
+        };
+        db.knowledge_documents.unshift(doc);
+        if (body.resolved_unanswered_id) {
+          const gap = (db.assistant_unanswered || []).find((u) => u.id === body.resolved_unanswered_id);
+          if (gap) {
+            gap.status = 'answered';
+            gap.resolved_document_id = doc.id;
+          }
+        }
+        logAudit({
+          actor_id: user.id,
+          actor_role: user.role,
+          actor_name: user.full_name,
+          action: 'knowledge_document_created',
+          target_table: 'knowledge_documents',
+          target_id: doc.id,
+          metadata: { status: doc.status, topic: doc.topic },
+        });
+        saveDb();
+        return sendJson(res, 201, { document: doc });
+      }
+
+      if (pathname.startsWith('/api/assistant/knowledge/') && pathname.endsWith('/reembed') && req.method === 'POST') {
+        if (!user || user.role !== 'admin') return sendJson(res, 403, { error: 'Admin required' });
+        const id = pathname.split('/')[4];
+        const doc = (db.knowledge_documents || []).find((d) => d.id === id);
+        if (!doc) return sendJson(res, 404, { error: 'Document not found' });
+        const docText = [doc.topic, ...Object.values(doc.title_i18n || {}), ...Object.values(doc.body_i18n || {})].join('\n');
+        const embedding = await generateGeminiEmbedding(docText);
+        if (embedding) doc.embedding = embedding;
+        doc.updated_at = new Date().toISOString();
+        saveDb();
+        return sendJson(res, 200, { ok: true, embedded: Boolean(embedding), document: doc });
+      }
+
+      if (pathname.startsWith('/api/assistant/knowledge/') && req.method === 'PUT') {
+        if (!user || user.role !== 'admin') return sendJson(res, 403, { error: 'Admin required' });
+        const id = pathname.split('/').pop();
+        const doc = (db.knowledge_documents || []).find((d) => d.id === id);
+        if (!doc) return sendJson(res, 404, { error: 'Document not found' });
+        const patch = await readBody(req);
+        const nowIso = new Date().toISOString();
+        Object.assign(doc, patch, { updated_at: nowIso });
+        if (patch.status === 'verified' && !doc.verified_at) {
+          doc.verified_by = user.id;
+          doc.verified_at = nowIso;
+        }
+        const docText = [doc.topic, ...Object.values(doc.title_i18n || {}), ...Object.values(doc.body_i18n || {})].join('\n');
+        const embedding = await generateGeminiEmbedding(docText);
+        if (embedding) doc.embedding = embedding;
+        logAudit({
+          actor_id: user.id,
+          actor_role: user.role,
+          actor_name: user.full_name,
+          action: 'knowledge_document_updated',
+          target_table: 'knowledge_documents',
+          target_id: doc.id,
+          metadata: { status: doc.status },
+        });
+        saveDb();
+        return sendJson(res, 200, { document: doc });
+      }
+
+      if (pathname === '/api/assistant/knowledge/import-csv' && req.method === 'POST') {
+        if (!user || user.role !== 'admin') return sendJson(res, 403, { error: 'Admin required' });
+        const { rows = [], source_id = 'src-demo-01', status = 'draft' } = await readBody(req);
+        const nowIso = new Date().toISOString();
+        const created = [];
+        for (const r of rows) {
+          if (!r.title_en && !r.body_en) continue;
+          const doc = {
+            id: `kd-${crypto.randomUUID().slice(0, 8)}`,
+            event_id: EVENT_ID,
+            topic: r.topic || 'other',
+            title_i18n: { en: r.title_en || '', te: r.title_te || r.title_en || '', hi: r.title_hi || r.title_en || '', or: r.title_or || r.title_en || '', ta: r.title_ta || r.title_en || '' },
+            body_i18n: { en: r.body_en || '', te: r.body_te || r.body_en || '', hi: r.body_hi || r.body_en || '', or: r.body_or || r.body_en || '', ta: r.body_ta || r.body_en || '' },
+            source_id: r.source_id || source_id,
+            status: r.status || status,
+            verified_by: (r.status || status) === 'verified' ? user.id : undefined,
+            verified_at: (r.status || status) === 'verified' ? nowIso : undefined,
+            valid_until: r.valid_until || '2027-08-05T23:59:59Z',
+            is_demo: Boolean(r.is_demo ?? false),
+            created_at: nowIso,
+            updated_at: nowIso,
+          };
+          db.knowledge_documents.unshift(doc);
+          created.push(doc);
+        }
+        logAudit({
+          actor_id: user.id,
+          actor_role: user.role,
+          actor_name: user.full_name,
+          action: 'knowledge_csv_imported',
+          target_table: 'knowledge_documents',
+          metadata: { count: created.length },
+        });
+        saveDb();
+        return sendJson(res, 201, { imported_count: created.length, documents: created });
+      }
+
+      // Escalation Queue (Staff only: volunteer, helpdesk, police, admin)
+      if (pathname === '/api/assistant/escalations' && req.method === 'GET') {
+        if (!user || !isStaff(user)) return sendJson(res, 403, { error: 'Staff access required' });
+        const escalations = (db.assistant_escalations || []).map((esc) => ({
+          ...esc,
+          messages: (db.assistant_messages || []).filter((m) => m.conversation_id === esc.conversation_id),
+        }));
+        return sendJson(res, 200, { escalations });
+      }
+
+      if (pathname.startsWith('/api/assistant/escalations/') && pathname.endsWith('/claim') && req.method === 'POST') {
+        if (!user || !isStaff(user)) return sendJson(res, 403, { error: 'Staff access required' });
+        const escId = pathname.split('/')[4];
+        const esc = (db.assistant_escalations || []).find((e) => e.id === escId);
+        if (!esc) return sendJson(res, 404, { error: 'Escalation not found' });
+        const nowIso = new Date().toISOString();
+        esc.status = 'claimed';
+        esc.claimed_by = user.id;
+        esc.claimed_by_name = user.full_name;
+        esc.claimed_at = nowIso;
+        db.assistant_messages.push({
+          id: `msg-${crypto.randomUUID().slice(0, 8)}`,
+          conversation_id: esc.conversation_id,
+          role: 'system',
+          modality: 'text',
+          content_redacted: `A volunteer is helping you (${user.full_name}).`,
+          detected_language: esc.language,
+          created_at: nowIso,
+        });
+        logAudit({
+          actor_id: user.id,
+          actor_role: user.role,
+          actor_name: user.full_name,
+          action: 'assistant_escalation_claimed',
+          target_table: 'assistant_escalations',
+          target_id: esc.id,
+        });
+        saveDb();
+        return sendJson(res, 200, { escalation: esc });
+      }
+
+      if (pathname.startsWith('/api/assistant/escalations/') && pathname.endsWith('/reply') && req.method === 'POST') {
+        if (!user || !isStaff(user)) return sendJson(res, 403, { error: 'Staff access required' });
+        const escId = pathname.split('/')[4];
+        const esc = (db.assistant_escalations || []).find((e) => e.id === escId);
+        if (!esc) return sendJson(res, 404, { error: 'Escalation not found' });
+        const { reply, machine_translate = false } = await readBody(req);
+        if (!reply || !String(reply).trim()) return sendJson(res, 400, { error: 'Reply text required' });
+        const nowIso = new Date().toISOString();
+        if (esc.status === 'open') {
+          esc.status = 'claimed';
+          esc.claimed_by = user.id;
+          esc.claimed_by_name = user.full_name;
+          esc.claimed_at = nowIso;
+        }
+        let finalReply = redactPii(String(reply));
+        let isMt = false;
+        if (machine_translate && esc.language !== 'en') {
+          isMt = true;
+          finalReply = `${finalReply} [Machine-translated helper note for ${esc.language.toUpperCase()} — verified by ${user.full_name}]`;
+        }
+        const msg = {
+          id: `msg-${crypto.randomUUID().slice(0, 8)}`,
+          conversation_id: esc.conversation_id,
+          role: 'human',
+          modality: 'text',
+          content_redacted: finalReply,
+          detected_language: esc.language,
+          machine_translated: isMt,
+          metadata: { staff_name: user.full_name, staff_role: user.role },
+          created_at: nowIso,
+        };
+        db.assistant_messages.push(msg);
+        logAudit({
+          actor_id: user.id,
+          actor_role: user.role,
+          actor_name: user.full_name,
+          action: 'assistant_escalation_replied',
+          target_table: 'assistant_escalations',
+          target_id: esc.id,
+        });
+        saveDb();
+        return sendJson(res, 200, { escalation: esc, message: msg });
+      }
+
+      if (pathname.startsWith('/api/assistant/escalations/') && pathname.endsWith('/resolve') && req.method === 'POST') {
+        if (!user || !isStaff(user)) return sendJson(res, 403, { error: 'Staff access required' });
+        const escId = pathname.split('/')[4];
+        const esc = (db.assistant_escalations || []).find((e) => e.id === escId);
+        if (!esc) return sendJson(res, 404, { error: 'Escalation not found' });
+        const nowIso = new Date().toISOString();
+        esc.status = 'resolved';
+        esc.resolved_at = nowIso;
+        const conv = (db.assistant_conversations || []).find((c) => c.id === esc.conversation_id);
+        if (conv) conv.status = 'resolved';
+        logAudit({
+          actor_id: user.id,
+          actor_role: user.role,
+          actor_name: user.full_name,
+          action: 'assistant_escalation_resolved',
+          target_table: 'assistant_escalations',
+          target_id: esc.id,
+        });
+        saveDb();
+        return sendJson(res, 200, { escalation: esc });
+      }
+
+      // Analytics & Knowledge Gaps (Police read-only, Admin, Helpdesk)
+      if (pathname === '/api/assistant/analytics' && req.method === 'GET') {
+        if (!user || !['police', 'admin', 'helpdesk'].includes(user.role)) {
+          return sendJson(res, 403, { error: 'Police, Helpdesk, or Admin required' });
+        }
+        const assistantMsgs = (db.assistant_messages || []).filter((m) => m.role === 'assistant');
+        const total = assistantMsgs.length;
+        const escalatedCount = assistantMsgs.filter((m) => m.escalated).length;
+        const answeredCount = total - escalatedCount;
+        const deflectionRate = total > 0 ? Math.round((answeredCount / total) * 100) : 100;
+
+        const handovers = (db.assistant_escalations || []).filter((e) => e.claimed_at);
+        const avgHandoverSecs =
+          handovers.length > 0
+            ? Math.round(
+                handovers.reduce((acc, e) => acc + Math.max(0, (new Date(e.claimed_at).getTime() - new Date(e.created_at).getTime()) / 1000), 0) /
+                  handovers.length
+              )
+            : 0;
+
+        const fb = db.assistant_feedback || [];
+        const helpful = fb.filter((f) => f.helpful).length;
+        const unhelpful = fb.filter((f) => !f.helpful).length;
+        const feedbackPct = fb.length > 0 ? Math.round((helpful / fb.length) * 100) : 100;
+
+        const langCounts = {};
+        const intentCounts = {};
+        assistantMsgs.forEach((m) => {
+          const l = m.detected_language || 'en';
+          langCounts[l] = (langCounts[l] || 0) + 1;
+          const it = m.intent || 'other';
+          intentCounts[it] = (intentCounts[it] || 0) + 1;
+        });
+
+        const channelCounts = {};
+        (db.assistant_conversations || []).forEach((c) => {
+          channelCounts[c.channel] = (channelCounts[c.channel] || 0) + 1;
+        });
+
+        return sendJson(res, 200, {
+          analytics: {
+            total_queries: total,
+            answered_count: answeredCount,
+            escalated_count: escalatedCount,
+            deflection_rate: deflectionRate,
+            avg_handover_secs: avgHandoverSecs,
+            helpful_count: helpful,
+            unhelpful_count: unhelpful,
+            feedback_score_pct: feedbackPct,
+            by_language: Object.entries(langCounts).map(([language, count]) => ({ language, count })),
+            by_channel: Object.entries(channelCounts).map(([channel, count]) => ({ channel, count })),
+            top_intents: Object.entries(intentCounts)
+              .map(([intent, count]) => ({ intent, count }))
+              .sort((a, b) => b.count - a.count)
+              .slice(0, 6),
+          },
+          unanswered: db.assistant_unanswered || [],
+        });
+      }
+
+      if (pathname.startsWith('/api/assistant/unanswered/') && pathname.endsWith('/ignore') && req.method === 'POST') {
+        if (!user || user.role !== 'admin') return sendJson(res, 403, { error: 'Admin required' });
+        const id = pathname.split('/')[4];
+        const gap = (db.assistant_unanswered || []).find((u) => u.id === id);
+        if (!gap) return sendJson(res, 404, { error: 'Gap not found' });
+        gap.status = 'ignored';
+        saveDb();
+        return sendJson(res, 200, { item: gap });
+      }
+
+      // Twilio WhatsApp Sandbox & Meta Cloud API compatible webhook
+      if (pathname === '/api/webhooks/whatsapp' && req.method === 'POST') {
+        const body = await readBody(req);
+        const isTwilioForm = Boolean(body.From && (body.Body !== undefined || body.NumMedia !== undefined));
+        const isMeta = Boolean(body.entry?.[0]?.changes?.[0]?.value?.messages?.[0]);
+
+        let from = body.From || body.from || 'whatsapp-sim';
+        let queryText = body.Body || body.text || '';
+        let modality = body.modality === 'voice' ? 'voice' : 'text';
+        if (isMeta) {
+          const msg = body.entry[0].changes[0].value.messages[0];
+          from = msg.from || 'meta-user';
+          modality = msg.type === 'audio' ? 'voice' : 'text';
+          queryText = msg.text?.body || msg.audio?.transcript || 'Voice note received';
+        } else if (Number(body.NumMedia || 0) > 0 && String(body.MediaContentType0 || '').startsWith('audio/')) {
+          modality = 'voice';
+          if (!queryText) queryText = body.Transcript || 'Voice note received';
+        }
+
+        const result = await runAssistantQuery(db, {
+          query: queryText,
+          channel: isTwilioForm || isMeta ? 'whatsapp' : 'simulator',
+          modality,
+          language: body.language,
+          conversation_id: body.conversation_id,
+          user_ref: from,
+          location: body.location,
+          consent_given: true,
+        });
+        saveDb();
+
+        if (isTwilioForm && (req.headers['content-type'] || '').includes('application/x-www-form-urlencoded')) {
+          return sendXml(
+            res,
+            200,
+            `<?xml version="1.0" encoding="UTF-8"?><Response><Message>${escapeXml(result.message.content_redacted)}</Message></Response>`
+          );
+        }
+        return sendJson(res, 200, {
+          ok: true,
+          simulated: !(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN),
+          provider: isMeta ? 'meta_cloud_api' : isTwilioForm ? 'twilio_whatsapp' : 'whatsapp_simulator',
+          reply: result.message.content_redacted,
+          assistant: result,
+        });
+      }
+
+      // Twilio Voice webhook (speech Gather, TTS reply, press 0 for human)
+      if (pathname === '/api/webhooks/voice' && req.method === 'POST') {
+        const body = await readBody(req);
+        const isTwilioForm = (req.headers['content-type'] || '').includes('application/x-www-form-urlencoded');
+        const from = body.From || body.from || 'voice-sim';
+        const digits = String(body.Digits || body.digits || '');
+        const speech = String(body.SpeechResult || body.speech || '');
+
+        if (!digits && !speech) {
+          const greeting = 'Namaste. Welcome to SANGAM Godavari Pushkaralu helpline. Ask your question after the beep, or press 0 to talk to a human volunteer.';
+          if (isTwilioForm) {
+            return sendXml(
+              res,
+              200,
+              `<?xml version="1.0" encoding="UTF-8"?><Response><Gather input="speech dtmf" numDigits="1" language="en-IN" speechTimeout="auto"><Say language="en-IN">${escapeXml(greeting)}</Say></Gather></Response>`
+            );
+          }
+          return sendJson(res, 200, {
+            ok: true,
+            simulated: !(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN),
+            greeting,
+          });
+        }
+
+        const queryText = digits === '0' ? 'Press 0 talk to a human volunteer' : speech || `DTMF ${digits}`;
+        const result = await runAssistantQuery(db, {
+          query: queryText,
+          channel: isTwilioForm ? 'voice' : 'simulator',
+          modality: 'voice',
+          language: body.language,
+          conversation_id: body.conversation_id,
+          user_ref: from,
+          location: body.location,
+          consent_given: true,
+        });
+        saveDb();
+        const spoken = result.voice_summary || result.message.content_redacted;
+        const langMap = { te: 'te-IN', hi: 'hi-IN', ta: 'ta-IN', en: 'en-IN', or: 'en-IN' };
+        const voiceLang = langMap[result.detected_language] || 'en-IN';
+
+        if (isTwilioForm) {
+          return sendXml(
+            res,
+            200,
+            `<?xml version="1.0" encoding="UTF-8"?><Response><Say language="${voiceLang}">${escapeXml(spoken)}</Say><Gather input="speech dtmf" numDigits="1" language="${voiceLang}" speechTimeout="auto"><Say language="en-IN">Ask another question, or press 0 for a human volunteer.</Say></Gather></Response>`
+          );
+        }
+
+        return sendJson(res, 200, {
+          ok: true,
+          simulated: !(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN),
+          spoken_reply: spoken,
+          twiml_lang: voiceLang,
+          assistant: result,
+        });
+      }
+    }
+
+    // =========================================================================
+    // SANGAM EVENT INTELLIGENCE EXTENSION ENDPOINTS
+    // =========================================================================
+    const intelEnabled = process.env.INTEL_ENABLED !== 'false';
+    const crowdEnabled = process.env.CROWD_ENABLED !== 'false';
+    const trafficEnabled = process.env.TRAFFIC_ENABLED !== 'false';
+    const ambulanceEnabled = process.env.AMBULANCE_ENABLED !== 'false';
+
+    if (
+      intelEnabled &&
+      (pathname.startsWith('/api/intel/') || pathname === '/api/edge/ingest')
+    ) {
+      // Edge CV Ingest (authenticated by EDGE_DEVICE_KEY)
+      if (pathname === '/api/edge/ingest' && req.method === 'POST') {
+        const expectedKey = process.env.EDGE_DEVICE_KEY || 'sangam-edge-dev-key-2027';
+        const providedKey = req.headers['x-edge-device-key'] || '';
+        if (providedKey !== expectedKey) {
+          return sendJson(res, 401, { error: 'Unauthorized: invalid EDGE_DEVICE_KEY' });
+        }
+        const body = await readBody(req);
+        const eventsList = Array.isArray(body.events) ? body.events : [body];
+        const results = [];
+        for (const ev of eventsList) {
+          const valid = validateSharedEvent(ev);
+          if (!valid.ok) {
+            results.push({ event_id: ev?.event_id, status: 'rejected', error: valid.error });
+            continue;
+          }
+          const obx = enqueueOutboxEvent(db, {
+            event_type: ev.event_type,
+            payload: ev,
+            idempotency_key: ev.event_id,
+          });
+          if (obx.deduplicated) {
+            results.push({ event_id: ev.event_id, status: 'duplicate_skipped' });
+            continue;
+          }
+          if (ev.event_type === 'crowd.detected' && crowdEnabled) {
+            const out = ingestCrowdEvent(
+              db,
+              {
+                zone_id: ev.zone_id,
+                ts: ev.timestamp,
+                ...ev.payload,
+                source: ev.source === 'video_file' ? 'video_file' : 'live',
+                correlation_id: ev.correlation_id,
+              },
+              { logAudit: (e) => logAudit({ actor_id: 'edge-agent', actor_role: 'control_room', actor_name: 'Edge CV Agent', ...e }) }
+            );
+            results.push({ event_id: ev.event_id, status: 'ingested', crowd_event: out.crowd_event, draft_incident: out.draft_incident });
+          } else if (ev.event_type === 'traffic.detected' && trafficEnabled) {
+            const out = ingestTrafficEvent(db, {
+              road_id: ev.payload?.road_id,
+              ts: ev.timestamp,
+              ...ev.payload,
+              source: ev.source === 'video_file' ? 'video_file' : 'live',
+            });
+            results.push({ event_id: ev.event_id, status: 'ingested', traffic_event: out.traffic_event });
+          } else if (ev.event_type === 'benchmark.measured') {
+            if (!db.benchmark_runs) db.benchmark_runs = [];
+            const run = { id: `bench-${crypto.randomUUID().slice(0, 8)}`, ...ev.payload, measured_at: ev.timestamp };
+            db.benchmark_runs.unshift(run);
+            results.push({ event_id: ev.event_id, status: 'ingested', benchmark_run: run });
+          } else {
+            results.push({ event_id: ev.event_id, status: 'ingested' });
+          }
+
+          // Update edge device & model status heartbeat
+          const devId = ev.payload?.device_id || 'edge-laptop-01';
+          const dev = (db.edge_devices || []).find((d) => d.device_id === devId);
+          if (dev) {
+            dev.status = 'online';
+            dev.last_seen = new Date().toISOString();
+            dev.queue_depth = Number(ev.payload?.queue_depth ?? 0);
+            dev.model_status = ev.payload?.model_ref || 'yolov8n-active';
+          }
+          if (ev.payload?.model_ref) {
+            const mod = (db.model_registry || []).find((m) => ev.payload.model_ref.includes(m.model_name));
+            if (mod) mod.status = 'ready';
+          }
+        }
+        processOutboxEvents(db);
+        saveDb();
+        return sendJson(res, 200, { ok: true, results });
+      }
+
+      // Intel Bootstrap (role-scoped)
+      if (pathname === '/api/intel/bootstrap' && req.method === 'GET') {
+        if (!user || !isStaff(user)) {
+          // Non-staff / public only get non-sensitive roads, zones, public active alerts, and aggregate counts
+          const publicAlerts = (db.alerts || []).filter((a) => (a.target_roles || []).includes('pilgrim'));
+          return sendJson(res, 200, {
+            monitoring_zones: db.monitoring_zones || [],
+            roads: trafficEnabled ? db.roads || [] : [],
+            alerts: publicAlerts,
+            incidents: [],
+            incident_assignments: [],
+            incident_updates: [],
+            ambulances: [],
+            crowd_events: [],
+            traffic_events: [],
+            alert_deliveries: [],
+            edge_devices: [],
+            model_registry: [],
+            benchmark_runs: [],
+            event_outbox: [],
+            event_dead_letter: [],
+            summary: {
+              active_incidents: (db.incidents || []).filter((i) => i.status !== 'resolved').length,
+              critical_alerts: (db.alerts || []).filter((a) => a.critical && a.status !== 'resolved').length,
+              open_missing_cases: (db.missing_reports || []).filter((m) => m.status !== 'reunited' && m.status !== 'closed').length,
+            },
+          });
+        }
+
+        const incidents = (db.incidents || []).map((i) => ({
+          ...i,
+          priority_score: computeIncidentPriorityScore(i),
+        })).sort((a, b) => b.priority_score - a.priority_score);
+
+        const canSeeMissing = ['volunteer', 'helpdesk', 'police', 'admin', 'control_room', 'event_admin'].includes(user.role);
+        const visibleIncidents = canSeeMissing
+          ? incidents
+          : incidents.map((i) => ({ ...i, linked_case_ref: undefined }));
+
+        return sendJson(res, 200, {
+          monitoring_zones: db.monitoring_zones || [],
+          roads: trafficEnabled ? db.roads || [] : [],
+          ambulances: ambulanceEnabled ? db.ambulances || [] : [],
+          incidents: visibleIncidents,
+          incident_assignments: db.incident_assignments || [],
+          incident_updates: db.incident_updates || [],
+          crowd_events: crowdEnabled ? db.crowd_events || [] : [],
+          traffic_events: trafficEnabled ? db.traffic_events || [] : [],
+          alerts: db.alerts || [],
+          alert_deliveries: db.alert_deliveries || [],
+          edge_devices: db.edge_devices || [],
+          model_registry: db.model_registry || [],
+          benchmark_runs: db.benchmark_runs || [],
+          event_outbox: db.event_outbox || [],
+          event_dead_letter: db.event_dead_letter || [],
+          medical_facilities: (db.pilgrim_facilities || []).filter((f) => f.type === 'medical'),
+          summary: {
+            active_incidents: incidents.filter((i) => i.status !== 'resolved').length,
+            critical_alerts: (db.alerts || []).filter((a) => a.critical && a.status !== 'resolved').length,
+            high_risk_zones: (db.monitoring_zones || []).filter((z) => {
+              const latest = (db.crowd_events || []).find((ce) => ce.zone_id === z.id);
+              return latest && (latest.risk_level === 'high' || latest.risk_level === 'critical');
+            }).length,
+            available_ambulances: (db.ambulances || []).filter((a) => a.status === 'available').length,
+            open_missing_cases: (db.missing_reports || []).filter((m) => m.status !== 'reunited' && m.status !== 'closed').length,
+          },
+        });
+      }
+
+      // One-click Demo Reset (ONLY touches is_demo=true rows, ONLY when DEMO_MODE=true)
+      if (pathname === '/api/intel/demo-reset' && req.method === 'POST') {
+        if (process.env.DEMO_MODE !== 'true' && process.env.VITE_DEMO_MODE !== 'true') {
+          return sendJson(res, 403, { error: 'Demo reset is only allowed when DEMO_MODE=true' });
+        }
+        if (!user || !['admin', 'event_admin', 'control_room'].includes(user.role)) {
+          return sendJson(res, 403, { error: 'Admin or Control Room role required' });
+        }
+        const seed = buildIntelSeedData();
+        const mergeNonDemo = (currentList, seedList) => [
+          ...(currentList || []).filter((x) => !x.is_demo),
+          ...seedList,
+        ];
+        db.monitoring_zones = mergeNonDemo(db.monitoring_zones, seed.monitoring_zones);
+        db.roads = mergeNonDemo(db.roads, seed.roads);
+        db.ambulances = mergeNonDemo(db.ambulances, seed.ambulances);
+        db.incidents = mergeNonDemo(db.incidents, seed.incidents);
+        db.crowd_events = mergeNonDemo(db.crowd_events, seed.crowd_events);
+        db.traffic_events = mergeNonDemo(db.traffic_events, seed.traffic_events);
+        db.alerts = mergeNonDemo(db.alerts, seed.alerts);
+        logAudit({
+          actor_id: user.id,
+          actor_role: user.role,
+          actor_name: user.full_name,
+          action: 'intel_demo_reset',
+          target_table: 'incidents',
+        });
+        saveDb();
+        return sendJson(res, 200, { ok: true, reset_demo_only: true });
+      }
+
+      // Incidents CRUD + Priority + Confirm + Recommend + Assign + Status
+      if (pathname === '/api/intel/incidents' && req.method === 'POST') {
+        if (!user || !isStaff(user)) return sendJson(res, 403, { error: 'Staff role required' });
+        const body = await readBody(req);
+        const incident = createIncidentRecord(db, body, user.full_name, {
+          logAudit: (e) => logAudit({ actor_id: user.id, actor_role: user.role, actor_name: user.full_name, ...e }),
+        });
+        processOutboxEvents(db);
+        saveDb();
+        return sendJson(res, 201, { incident });
+      }
+
+      if (pathname.startsWith('/api/intel/incidents/') && pathname.endsWith('/confirm') && req.method === 'POST') {
+        if (!user || !isControlStaff(user)) return sendJson(res, 403, { error: 'Control/officer role required' });
+        const id = pathname.split('/')[4];
+        const inc = (db.incidents || []).find((i) => i.id === id);
+        if (!inc) return sendJson(res, 404, { error: 'Incident not found' });
+        inc.human_confirmed = true;
+        if (inc.status === 'new') inc.status = 'acknowledged';
+        inc.updated_at = new Date().toISOString();
+        db.incident_updates.unshift({
+          id: `iupd-${crypto.randomUUID().slice(0, 8)}`,
+          incident_id: inc.id,
+          actor: user.full_name,
+          action: 'human_confirmed',
+          note: 'Auto-detected incident confirmed by human operator.',
+          ts: inc.updated_at,
+        });
+        logAudit({ actor_id: user.id, actor_role: user.role, actor_name: user.full_name, action: 'incident_confirmed', target_table: 'incidents', target_id: inc.id });
+        saveDb();
+        return sendJson(res, 200, { incident: inc });
+      }
+
+      if (pathname.startsWith('/api/intel/incidents/') && pathname.endsWith('/recommendations') && req.method === 'GET') {
+        if (!user || !isControlStaff(user)) return sendJson(res, 403, { error: 'Control staff required' });
+        const id = pathname.split('/')[4];
+        const inc = (db.incidents || []).find((i) => i.id === id);
+        if (!inc) return sendJson(res, 404, { error: 'Incident not found' });
+        return sendJson(res, 200, { recommendations: recommendIncidentAssignee(db, inc) });
+      }
+
+      if (pathname.startsWith('/api/intel/incidents/') && pathname.endsWith('/assign') && req.method === 'POST') {
+        if (!user || !isControlStaff(user)) return sendJson(res, 403, { error: 'Control staff required' });
+        const id = pathname.split('/')[4];
+        const inc = (db.incidents || []).find((i) => i.id === id);
+        if (!inc) return sendJson(res, 404, { error: 'Incident not found' });
+        const { assignee_type, assignee_id, assignee_name, reasoning } = await readBody(req);
+        const nowIso = new Date().toISOString();
+        const assignment = {
+          id: `iasg-${crypto.randomUUID().slice(0, 8)}`,
+          incident_id: inc.id,
+          assignee_type: assignee_type || 'volunteer',
+          assignee_id,
+          assignee_name: assignee_name || assignee_id,
+          status: 'assigned',
+          approved_by: user.id,
+          reasoning,
+          assigned_at: nowIso,
+        };
+        if (!db.incident_assignments) db.incident_assignments = [];
+        db.incident_assignments.unshift(assignment);
+        inc.status = 'assigned';
+        inc.human_confirmed = true;
+        inc.updated_at = nowIso;
+        db.incident_updates.unshift({
+          id: `iupd-${crypto.randomUUID().slice(0, 8)}`,
+          incident_id: inc.id,
+          actor: user.full_name,
+          action: 'assigned',
+          note: `Assigned ${assignment.assignee_name} (${assignment.assignee_type})`,
+          ts: nowIso,
+        });
+        logAudit({ actor_id: user.id, actor_role: user.role, actor_name: user.full_name, action: 'incident_assigned', target_table: 'incident_assignments', target_id: assignment.id });
+        saveDb();
+        return sendJson(res, 201, { assignment, incident: inc });
+      }
+
+      if (pathname.startsWith('/api/intel/incidents/') && pathname.endsWith('/status') && req.method === 'PATCH') {
+        if (!user || !isStaff(user)) return sendJson(res, 403, { error: 'Staff role required' });
+        const id = pathname.split('/')[4];
+        const inc = (db.incidents || []).find((i) => i.id === id);
+        if (!inc) return sendJson(res, 404, { error: 'Incident not found' });
+        const { status, note } = await readBody(req);
+        const nowIso = new Date().toISOString();
+        inc.status = status;
+        inc.updated_at = nowIso;
+        if (status === 'resolved') {
+          (db.ambulances || []).forEach((a) => {
+            if (a.assigned_incident_id === inc.id) {
+              a.status = 'available';
+              a.assigned_incident_id = undefined;
+            }
+          });
+        }
+        db.incident_updates.unshift({
+          id: `iupd-${crypto.randomUUID().slice(0, 8)}`,
+          incident_id: inc.id,
+          actor: user.full_name,
+          action: `status_${status}`,
+          note: note || `Status changed to ${status.toUpperCase()}`,
+          ts: nowIso,
+        });
+        logAudit({ actor_id: user.id, actor_role: user.role, actor_name: user.full_name, action: `incident_${status}`, target_table: 'incidents', target_id: inc.id });
+        saveDb();
+        return sendJson(res, 200, { incident: inc });
+      }
+
+      // Alerts Engine
+      if (pathname === '/api/intel/alerts' && req.method === 'POST') {
+        if (!user || !isControlStaff(user)) return sendJson(res, 403, { error: 'Authorized officer required to create alerts' });
+        const body = await readBody(req);
+        const resAlert = createIntelAlert(db, body, user.full_name, {
+          logAudit: (e) => logAudit({ actor_id: user.id, actor_role: user.role, actor_name: user.full_name, ...e }),
+        });
+        processOutboxEvents(db);
+        saveDb();
+        return sendJson(res, resAlert.deduplicated ? 200 : 201, resAlert);
+      }
+
+      if (pathname.startsWith('/api/intel/alerts/') && pathname.endsWith('/ack') && req.method === 'POST') {
+        if (!user || !isStaff(user)) return sendJson(res, 403, { error: 'Staff required' });
+        const id = pathname.split('/')[4];
+        const alert = (db.alerts || []).find((a) => a.id === id);
+        if (!alert) return sendJson(res, 404, { error: 'Alert not found' });
+        const nowIso = new Date().toISOString();
+        alert.status = 'acknowledged';
+        (db.alert_deliveries || []).forEach((d) => {
+          if (d.alert_id === alert.id) {
+            d.status = 'acknowledged';
+            d.acknowledged_at = nowIso;
+          }
+        });
+        logAudit({ actor_id: user.id, actor_role: user.role, actor_name: user.full_name, action: 'alert_acknowledged', target_table: 'alerts', target_id: alert.id });
+        saveDb();
+        return sendJson(res, 200, { alert });
+      }
+
+      if (pathname.startsWith('/api/intel/alerts/') && pathname.endsWith('/escalate') && req.method === 'POST') {
+        if (!user || !isControlStaff(user)) return sendJson(res, 403, { error: 'Control staff required' });
+        const id = pathname.split('/')[4];
+        const alert = (db.alerts || []).find((a) => a.id === id);
+        if (!alert) return sendJson(res, 404, { error: 'Alert not found' });
+        alert.status = 'escalated';
+        alert.critical = true;
+        alert.severity = 'critical';
+        logAudit({ actor_id: user.id, actor_role: user.role, actor_name: user.full_name, action: 'alert_escalated', target_table: 'alerts', target_id: alert.id });
+        saveDb();
+        return sendJson(res, 200, { alert });
+      }
+
+      // Ambulance Routing & Human-Approved Dispatch
+      if (ambulanceEnabled && pathname.startsWith('/api/intel/ambulances/recommend/') && req.method === 'GET') {
+        if (!user || !['medical_team', 'control_room', 'police', 'admin', 'event_admin', 'helpdesk'].includes(user.role)) {
+          return sendJson(res, 403, { error: 'Medical, Control Room, Police, or Admin role required' });
+        }
+        const incId = pathname.split('/').pop();
+        const inc = (db.incidents || []).find((i) => i.id === incId);
+        if (!inc) return sendJson(res, 404, { error: 'Incident not found' });
+        const recommendations = rankAmbulancesForIncident(db, inc);
+        return sendJson(res, 200, { incident: inc, recommendations });
+      }
+
+      if (ambulanceEnabled && pathname === '/api/intel/ambulances/dispatch' && req.method === 'POST') {
+        if (!user || !['medical_team', 'control_room', 'police', 'admin', 'event_admin'].includes(user.role)) {
+          return sendJson(res, 403, { error: 'Human approval by Medical Team, Control Room, Police, or Admin required' });
+        }
+        const { incident_id, ambulance_id, approved_by_human, reasoning } = await readBody(req);
+        if (!approved_by_human) {
+          return sendJson(res, 400, { error: 'Explicit human approval is required for ambulance dispatch' });
+        }
+        const amb = (db.ambulances || []).find((a) => a.id === ambulance_id);
+        const inc = (db.incidents || []).find((i) => i.id === incident_id);
+        if (!amb || !inc) return sendJson(res, 404, { error: 'Ambulance or Incident not found' });
+
+        const nowIso = new Date().toISOString();
+        amb.status = 'dispatched';
+        amb.assigned_incident_id = inc.id;
+        amb.last_gps_at = nowIso;
+        inc.status = 'assigned';
+        inc.human_confirmed = true;
+        inc.updated_at = nowIso;
+
+        const assignment = {
+          id: `iasg-${crypto.randomUUID().slice(0, 8)}`,
+          incident_id: inc.id,
+          assignee_type: 'ambulance',
+          assignee_id: amb.id,
+          assignee_name: amb.callsign,
+          status: 'en_route',
+          approved_by: user.id,
+          reasoning: reasoning || `Dispatched by ${user.full_name}`,
+          assigned_at: nowIso,
+        };
+        if (!db.incident_assignments) db.incident_assignments = [];
+        db.incident_assignments.unshift(assignment);
+        db.incident_updates.unshift({
+          id: `iupd-${crypto.randomUUID().slice(0, 8)}`,
+          incident_id: inc.id,
+          actor: user.full_name,
+          action: 'ambulance_dispatched',
+          note: `Human-approved dispatch of ${amb.callsign}. ${reasoning || ''}`,
+          ts: nowIso,
+        });
+        logAudit({
+          actor_id: user.id,
+          actor_role: user.role,
+          actor_name: user.full_name,
+          action: 'ambulance_dispatch_approved',
+          target_table: 'ambulances',
+          target_id: amb.id,
+          metadata: { incident_id: inc.id, reasoning },
+        });
+        saveDb();
+        return sendJson(res, 200, { ambulance: amb, incident: inc, assignment });
+      }
+
+      if (ambulanceEnabled && pathname === '/api/intel/ambulances/simulate-step' && req.method === 'POST') {
+        if (!user || !isControlStaff(user)) return sendJson(res, 403, { error: 'Control staff required' });
+        const ambulances = stepAmbulanceSimulator(db);
+        saveDb();
+        return sendJson(res, 200, { ambulances, source: 'simulated' });
+      }
+
+      // Traffic Road Status & Diversion Approval
+      if (trafficEnabled && pathname.startsWith('/api/intel/roads/') && req.method === 'PATCH') {
+        if (!user || !['traffic_officer', 'control_room', 'police', 'admin', 'event_admin'].includes(user.role)) {
+          return sendJson(res, 403, { error: 'Traffic Officer, Control Room, Police, or Admin required' });
+        }
+        const id = pathname.split('/').pop();
+        const road = (db.roads || []).find((r) => r.id === id);
+        if (!road) return sendJson(res, 404, { error: 'Road not found' });
+        const patch = await readBody(req);
+        if (patch.status === 'blocked' && !patch.evidence_note && !patch.confirmed_by_officer) {
+          return sendJson(res, 400, { error: 'Road closure requires supporting evidence or explicit officer confirmation' });
+        }
+        Object.assign(road, patch, {
+          verified_by: user.id,
+          status_source: patch.status_source || 'live',
+          updated_at: new Date().toISOString(),
+        });
+        logAudit({
+          actor_id: user.id,
+          actor_role: user.role,
+          actor_name: user.full_name,
+          action: 'road_status_updated',
+          target_table: 'roads',
+          target_id: road.id,
+          metadata: { status: road.status, diversion_approved: road.diversion_approved },
+        });
+        saveDb();
+        return sendJson(res, 200, { road });
+      }
+
+      // Crowd Simulation / Manual Test Trigger (clearly marked simulated)
+      if (crowdEnabled && pathname === '/api/intel/crowd/simulate' && req.method === 'POST') {
+        if (!user || !isControlStaff(user)) return sendJson(res, 403, { error: 'Control staff required' });
+        const body = await readBody(req);
+        const out = ingestCrowdEvent(
+          db,
+          { ...body, source: 'simulated', is_demo: true },
+          { logAudit: (e) => logAudit({ actor_id: user.id, actor_role: user.role, actor_name: user.full_name, ...e }) }
+        );
+        processOutboxEvents(db);
+        saveDb();
+        return sendJson(res, 201, out);
+      }
+
+      // Outbox Processor & Benchmark Recording
+      if (pathname === '/api/intel/outbox/process' && req.method === 'POST') {
+        if (!user || !isControlStaff(user)) return sendJson(res, 403, { error: 'Control staff required' });
+        const body = await readBody(req);
+        const stats = processOutboxEvents(db, body);
+        saveDb();
+        return sendJson(res, 200, stats);
+      }
+
+      if (pathname === '/api/intel/benchmarks' && req.method === 'POST') {
+        if (!user || !['admin', 'event_admin', 'control_room'].includes(user.role)) {
+          return sendJson(res, 403, { error: 'Admin or Control Room required' });
+        }
+        const body = await readBody(req);
+        if (!db.benchmark_runs) db.benchmark_runs = [];
+        const run = {
+          id: `bench-${crypto.randomUUID().slice(0, 8)}`,
+          ...body,
+          measured_at: body.measured_at || new Date().toISOString(),
+        };
+        db.benchmark_runs.unshift(run);
+        saveDb();
+        return sendJson(res, 201, { benchmark_run: run });
+      }
     }
 
     return sendJson(res, 404, { error: 'Endpoint not found' });

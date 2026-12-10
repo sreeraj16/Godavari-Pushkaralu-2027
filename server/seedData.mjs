@@ -1,4 +1,12 @@
 import * as ed from '@noble/ed25519';
+import {
+  INITIAL_UNANSWERED,
+  KNOWLEDGE_DOCUMENTS,
+  OFFICIAL_SOURCES,
+  PILGRIM_FACILITIES,
+  SUPPORTED_LANGUAGES,
+} from './assistantSeed.mjs';
+import { buildIntelSeedData, INTEL_DEMO_USERS } from './intelSeed.mjs';
 
 export const EVENT_ID = '11111111-1111-1111-1111-111111112027';
 
@@ -47,6 +55,7 @@ export const DEMO_USERS = [
     assigned_helpdesk_id: '22222222-0001-0001-0001-000000000006',
     preferred_language: 'en',
   },
+  ...INTEL_DEMO_USERS,
 ];
 
 export function generateShortCode(seedNum) {
@@ -673,5 +682,15 @@ export async function buildInitialDatabase(privateKeyHex) {
     otp_challenges: [],
     announcements,
     lost_items,
+    supported_languages: SUPPORTED_LANGUAGES,
+    official_information_sources: OFFICIAL_SOURCES,
+    knowledge_documents: KNOWLEDGE_DOCUMENTS,
+    pilgrim_facilities: PILGRIM_FACILITIES,
+    assistant_conversations: [],
+    assistant_messages: [],
+    assistant_escalations: [],
+    assistant_feedback: [],
+    assistant_unanswered: INITIAL_UNANSWERED,
+    ...buildIntelSeedData(),
   };
 }

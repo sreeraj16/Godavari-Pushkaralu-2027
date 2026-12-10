@@ -14,7 +14,7 @@
   }
 
   body {
-    font-family: 'Inter', 'Noto Sans Telugu', 'Noto Sans Devanagari', system-ui, -apple-system, sans-serif;
+    font-family: 'Inter', 'Noto Sans Telugu', 'Noto Sans Devanagari', 'Noto Sans Oriya', 'Noto Sans Tamil', 'Noto Sans Kannada', 'Noto Sans Bengali', system-ui, -apple-system, sans-serif;
     font-size: 16px;
     line-height: 1.55;
     background-color: var(--sangam-bg);
@@ -22,12 +22,16 @@
   }
 
   html[lang="te"] body,
-  html[lang="hi"] body {
+  html[lang="hi"] body,
+  html[lang="or"] body,
+  html[lang="ta"] body,
+  html[lang="kn"] body,
+  html[lang="bn"] body {
     line-height: 1.65;
   }
 
   h1, h2, h3, h4, .font-heading {
-    font-family: 'Poppins', 'Noto Sans Telugu', 'Noto Sans Devanagari', system-ui, sans-serif;
+    font-family: 'Poppins', 'Noto Sans Telugu', 'Noto Sans Devanagari', 'Noto Sans Oriya', 'Noto Sans Tamil', 'Noto Sans Kannada', 'Noto Sans Bengali', system-ui, sans-serif;
     text-wrap: balance;
   }
 }

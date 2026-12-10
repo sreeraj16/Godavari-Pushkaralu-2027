@@ -29,6 +29,7 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
         runtimeCaching: [
           {
             urlPattern: /^https:\/\/[abc]\.tile\.openstreetmap\.org\/.*/i,
@@ -45,6 +46,21 @@ export default defineConfig({
   define: {
     __DEMO_MODE__: JSON.stringify(
       process.env.DEMO_MODE === 'true' || process.env.VITE_DEMO_MODE === 'true'
+    ),
+    __ASSISTANT_ENABLED__: JSON.stringify(
+      process.env.ASSISTANT_ENABLED === 'true' || process.env.VITE_ASSISTANT_ENABLED === 'true'
+    ),
+    __INTEL_ENABLED__: JSON.stringify(
+      process.env.INTEL_ENABLED === 'true' || process.env.VITE_INTEL_ENABLED === 'true'
+    ),
+    __CROWD_ENABLED__: JSON.stringify(
+      process.env.CROWD_ENABLED === 'true' || process.env.VITE_CROWD_ENABLED === 'true'
+    ),
+    __TRAFFIC_ENABLED__: JSON.stringify(
+      process.env.TRAFFIC_ENABLED === 'true' || process.env.VITE_TRAFFIC_ENABLED === 'true'
+    ),
+    __AMBULANCE_ENABLED__: JSON.stringify(
+      process.env.AMBULANCE_ENABLED === 'true' || process.env.VITE_AMBULANCE_ENABLED === 'true'
     ),
   },
   resolve: {

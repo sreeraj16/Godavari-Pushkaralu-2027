@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import { SangamProvider, useSangam } from '@/context/SangamContext';
 import { AppShell, type PortalTab } from '@/components/layout/AppShell';
 import { LandingPortal } from '@/portals/LandingPortal';
@@ -7,6 +7,18 @@ import { PilgrimPortal } from '@/portals/PilgrimPortal';
 import { VolunteerHelpdeskPortal } from '@/portals/VolunteerHelpdeskPortal';
 import { PoliceAdminPortal } from '@/portals/PoliceAdminPortal';
 import { ScenarioRunnerModal, type ScenarioStepState } from '@/components/scenario/ScenarioRunner';
+import { ASSISTANT_ENABLED } from '@/lib/assistant/config';
+import { INTEL_ENABLED } from '@/lib/intel/config';
+
+const AssistantPanel = lazy(() =>
+  import('@/components/assistant/AssistantPanel').then((m) => ({ default: m.AssistantPanel }))
+);
+const FacilityFinder = lazy(() =>
+  import('@/components/assistant/FacilityFinder').then((m) => ({ default: m.FacilityFinder }))
+);
+const ControlRoomDashboard = lazy(() =>
+  import('@/components/intel/ControlRoomDashboard').then((m) => ({ default: m.ControlRoomDashboard }))
+);
 import { SkeletonCard } from '@/components/ui/Primitives';
 import { flushOutbox, hubFetch, queueOutboxMutation } from '@/lib/backend/client';
 import { verifyBandSignatureOffline } from '@/lib/crypto/ed25519';
@@ -36,6 +48,7 @@ function SangamAppInner() {
     addToast,
   } = useSangam();
   const [activeTab, setActiveTab] = useState<PortalTab>('home');
+  const [assistantFocusHuman, setAssistantFocusHuman] = useState(false);
   const [scenarioOpen, setScenarioOpen] = useState(false);
   const [scenarioRunning, setScenarioRunning] = useState(false);
   const [scenarioSteps, setScenarioSteps] = useState<ScenarioStepState[]>(INITIAL_STEPS);
@@ -328,7 +341,29 @@ function SangamAppInner() {
           <SkeletonCard />
         </div>
       ) : activeTab === 'home' ? (
-        <LandingPortal onNavigate={setActiveTab} onRunScenario={runDemoScenario} />
+        <LandingPortal
+          onNavigate={(tab) => {
+            setAssistantFocusHuman(false);
+            setActiveTab(tab);
+          }}
+          onRunScenario={runDemoScenario}
+          onContactHelpdesk={() => {
+            setAssistantFocusHuman(true);
+            setActiveTab('assistant');
+          }}
+        />
+      ) : ASSISTANT_ENABLED && activeTab === 'assistant' ? (
+        <Suspense fallback={<SkeletonCard />}>
+          <AssistantPanel onNavigate={setActiveTab} initialFocusHuman={assistantFocusHuman} />
+        </Suspense>
+      ) : ASSISTANT_ENABLED && activeTab === 'facilities' ? (
+        <Suspense fallback={<SkeletonCard />}>
+          <FacilityFinder />
+        </Suspense>
+      ) : INTEL_ENABLED && activeTab === 'intel' ? (
+        <Suspense fallback={<SkeletonCard />}>
+          <ControlRoomDashboard />
+        </Suspense>
       ) : activeTab === 'register' ? (
         <RegistrationPortal />
       ) : activeTab === 'pilgrim' ? (

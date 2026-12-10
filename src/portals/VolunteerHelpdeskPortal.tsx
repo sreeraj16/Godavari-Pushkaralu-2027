@@ -26,9 +26,13 @@ import { hubFetch, lookupWristbandOfflineOrOnline } from '@/lib/backend/client';
 import { normalizeClothingText } from '@/lib/matching/matcher';
 import { downloadReunificationReceiptPdf } from '@/lib/pdf/generators';
 import { offlineDb } from '@/lib/db/dexie';
+import { ASSISTANT_ENABLED } from '@/lib/assistant/config';
+import { INTEL_ENABLED } from '@/lib/intel/config';
+import { VolunteerEscalationQueue } from '@/components/assistant/VolunteerEscalationQueue';
+import { FieldIncidentPanel } from '@/components/intel/FieldIncidentPanel';
 import type { AgeGroup, CaseUpdate, MissingReport, PotentialMatch, Reunification } from '@/types/sangam';
 
-type SubTab = 'intake' | 'matching' | 'handover' | 'network';
+type SubTab = 'intake' | 'matching' | 'handover' | 'network' | 'escalations' | 'field_intel';
 
 /**
  * Simple deterministic NLP extractor for volunteer confirmation (P2).
@@ -444,6 +448,8 @@ export function VolunteerHelpdeskPortal() {
               ['matching', `2. Match & Conflicts (${potentialMatches.filter((m) => m.status === 'suggested').length})`],
               ['handover', '3. OTP Handover & Receipt'],
               ['network', `4. Network Health (${pendingOutbox.length} queued)`],
+              ...(ASSISTANT_ENABLED ? [['escalations', '5. Assistant Queries'] as [SubTab, string]] : []),
+              ...(INTEL_ENABLED ? [['field_intel', '6. Field Incidents'] as [SubTab, string]] : []),
             ] as Array<[SubTab, string]>
           ).map(([id, label]) => (
             <button
@@ -1103,6 +1109,12 @@ export function VolunteerHelpdeskPortal() {
           </Card>
         </div>
       )}
+
+      {/* TAB 5: ASSISTANT QUERIES & HANDOVER QUEUE */}
+      {ASSISTANT_ENABLED && subTab === 'escalations' && <VolunteerEscalationQueue />}
+
+      {/* TAB 6: FIELD INCIDENTS (OFFLINE PWA) */}
+      {INTEL_ENABLED && subTab === 'field_intel' && <FieldIncidentPanel />}
     </div>
   );
 }
