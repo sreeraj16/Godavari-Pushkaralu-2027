@@ -1,7 +1,9 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { AlertOctagon, CheckCircle2, Route } from 'lucide-react';
+import { Bar, BarChart, CartesianGrid, Cell, Tooltip, XAxis, YAxis } from 'recharts';
 import { useSangam } from '@/context/SangamContext';
 import { Button, Card, Input } from '@/components/ui/Primitives';
+import { CHART_COLORS, ChartTooltip, SafeChartContainer } from '@/components/ui/Charts';
 import { SourceBadge } from '@/components/intel/UnifiedEventMap';
 import { updateRoadStatusApi } from '@/lib/intel/client';
 import type { RoadSegment, TrafficEvent } from '@/types/intel';
@@ -20,6 +22,26 @@ export function TrafficManager({
 
   const canModifyTraffic = Boolean(
     user && ['traffic_officer', 'control_room', 'police', 'admin', 'event_admin'].includes(user.role)
+  );
+
+  const trafficChartData = useMemo(
+    () =>
+      roads.map((r) => {
+        const latest = trafficEvents.find((t) => t.road_id === r.id);
+        return {
+          corridor: r.name.split('-')[0].split('(')[0].trim().slice(0, 18),
+          vehicles: latest?.vehicle_count ?? 0,
+          color:
+            r.status === 'blocked'
+              ? CHART_COLORS.red
+              : r.status === 'congested'
+              ? CHART_COLORS.amber
+              : r.status === 'diversion'
+              ? CHART_COLORS.sky
+              : CHART_COLORS.emerald,
+        };
+      }),
+    [roads, trafficEvents]
   );
 
   const handleStatus = async (road: RoadSegment, status: RoadSegment['status']) => {
@@ -53,6 +75,25 @@ export function TrafficManager({
           </p>
         </div>
       </div>
+
+      {trafficChartData.length > 0 && (
+        <div className="p-3 rounded-xl bg-slate-50/80 border border-slate-200/80 space-y-1.5">
+          <div className="text-xs font-bold text-slate-800">Corridor Vehicle Load (Color-Coded by Road Status)</div>
+          <SafeChartContainer height={150}>
+            <BarChart data={trafficChartData} margin={{ top: 6, right: 10, left: -16, bottom: 0 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+              <XAxis dataKey="corridor" tick={{ fontSize: 10, fill: '#475569' }} axisLine={false} tickLine={false} />
+              <YAxis allowDecimals={false} tick={{ fontSize: 10, fill: '#475569' }} axisLine={false} tickLine={false} />
+              <Tooltip content={<ChartTooltip unit=" vehicles" />} />
+              <Bar dataKey="vehicles" name="Vehicles" radius={[5, 5, 0, 0]} barSize={26}>
+                {trafficChartData.map((entry, idx) => (
+                  <Cell key={idx} fill={entry.color} />
+                ))}
+              </Bar>
+            </BarChart>
+          </SafeChartContainer>
+        </div>
+      )}
 
       <div className="space-y-2.5">
         {roads.map((r) => {

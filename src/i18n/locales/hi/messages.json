@@ -1,0 +1,78 @@
+{
+  "common": {
+    "appName": "संगमा (SANGAMA)",
+    "loading": "लोड हो रहा है...",
+    "save": "सहेजें",
+    "cancel": "रद्द करें",
+    "confirm": "पुष्टि करें",
+    "yes": "हाँ",
+    "no": "नहीं",
+    "offlineNotice": "इंटरनेट नहीं है। आपका डेटा इसी फ़ोन में सुरक्षित सहेजा गया है।",
+    "memberCount_one": "{{count}} परिवार का सदस्य",
+    "memberCount_other": "{{count}} परिवार के सदस्य"
+  },
+  "registration": {
+    "title": "परिवार सुरक्षा पंजीकरण",
+    "submitButton": "परिवार पंजीकृत करें और QR बनाएँ",
+    "consentPrompt": "खोए हुए लोगों को ढूँढने के लिए केवल {{expiryDate}} तक यह जानकारी रखने की मेरी अनुमति है।",
+    "addMember": "सदस्य जोड़ें",
+    "removeMember": "हटाएँ"
+  },
+  "familyQr": {
+    "regSuccess": "परिवार का पंजीकरण सफल रहा",
+    "qrReady": "आपका फ़ैमिली कार्ड तैयार है",
+    "downloadPng": "PNG डाउनलोड करें",
+    "downloadPdf": "पास PDF डाउनलोड करें",
+    "print": "प्रिंट करें",
+    "saveDevice": "फ़ोन में सेव करें",
+    "recoverTitle": "खोया QR वापस पाएँ",
+    "scanHistoryTitle": "QR स्कैन रिकॉर्ड"
+  },
+  "missing": {
+    "reportedNotice": "परिवार के एक सदस्य के लापता होने की सूचना दर्ज हुई है",
+    "reportButton": "लापता रिपोर्ट दर्ज करें",
+    "stayCalmGuidance": "शांत रहें और नज़दीकी सहायता केंद्र के पास रुकें। स्वयंसेवक तलाश कर रहे हैं।"
+  },
+  "reunification": {
+    "followupQuestion": "क्या आप अपने परिवार के सदस्य से फिर से मिल गए हैं?",
+    "stillInvestigating": "आपके मामले की जांच अभी भी जारी है",
+    "resolvedSuccess": "आपका मामला सफलतापूर्वक सुलझ गया है",
+    "yesButton": "हाँ, हम मिल गए हैं",
+    "noButton": "नहीं, अभी नहीं",
+    "verifyQrTitle": "मिलन की पुष्टि के लिए दोनों QR स्कैन करें"
+  },
+  "crowd": {
+    "heavyCrowdMovement": "इस क्षेत्र में भारी भीड़ की आवाजाही है",
+    "consentToggle": "घाट सुरक्षा के लिए गुमनाम लोकेशन साझा करें",
+    "sharingOn": "लोकेशन साझा चालू है",
+    "withdrawButton": "साझा करना बंद करें",
+    "suppressedNotice": "गोपनीयता के लिए K={{k}} से कम उपकरण छिपाए गए हैं"
+  },
+  "emergency": {
+    "nearbyEmergency": "आस-पास एक आपातकालीन स्थिति की सूचना मिली है",
+    "callHelpline": "तुरंत 112 या 108 पर कॉल करें"
+  },
+  "ambulance": {
+    "dispatchTitle": "एम्बुलेंस समन्वय",
+    "approveDispatch": "एम्बुलेंस भेजने की अनुमति दें"
+  },
+  "traffic": {
+    "statusTitle": "सड़क और यातायात स्थिति",
+    "diversionNotice": "कृपया ट्रैफ़िक पुलिस के डायवर्जन संकेतों का पालन करें"
+  },
+  "helpdesk": {
+    "moveToHelpdesk": "कृपया निर्धारित सहायता केंद्र की ओर बढ़ें",
+    "scanButton": "फ़ैमिली या सदस्य का QR स्कैन करें"
+  },
+  "dashboard": {
+    "controlRoomTitle": "नियंत्रण कक्ष",
+    "auditTitle": "मिलन ऑडिट विवरण"
+  },
+  "settings": {
+    "languageLabel": "भाषा चुनें",
+    "largeText": "बड़े अक्षर",
+    "highContrast": "हाई कॉन्ट्रास्ट",
+    "voiceReadAloud": "ज़ोर से पढ़ें",
+    "voiceUnavailable": "इस भाषा में आवाज़ उपलब्ध नहीं है; कृपया लिखित निर्देश पढ़ें।"
+  }
+}

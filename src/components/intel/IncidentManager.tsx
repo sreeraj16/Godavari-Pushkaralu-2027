@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  BarChart3,
   CheckCircle2,
   Clock,
   Link2,
@@ -8,8 +9,10 @@ import {
   ShieldCheck,
   UserPlus,
 } from 'lucide-react';
+import { Bar, BarChart, CartesianGrid, Cell, Tooltip, XAxis, YAxis } from 'recharts';
 import { useSangam } from '@/context/SangamContext';
 import { Button, Card, Input, Select } from '@/components/ui/Primitives';
+import { CHART_COLORS, ChartTooltip, SafeChartContainer } from '@/components/ui/Charts';
 import { SourceBadge } from '@/components/intel/UnifiedEventMap';
 import {
   assignIncidentResponder,
@@ -43,6 +46,16 @@ export function IncidentManager({
   const selected = incidents.find((i) => i.id === selectedId) || incidents[0];
   const selectedUpdates = updates.filter((u) => u.incident_id === selected?.id);
   const selectedAssignments = assignments.filter((a) => a.incident_id === selected?.id);
+
+  const severityChartData = useMemo(
+    () => [
+      { sev: 'Critical', count: incidents.filter((i) => i.severity === 'critical').length, color: CHART_COLORS.red },
+      { sev: 'High', count: incidents.filter((i) => i.severity === 'high').length, color: CHART_COLORS.saffron },
+      { sev: 'Medium', count: incidents.filter((i) => i.severity === 'medium').length, color: CHART_COLORS.amber },
+      { sev: 'Low', count: incidents.filter((i) => i.severity === 'low').length, color: CHART_COLORS.teal },
+    ],
+    [incidents]
+  );
 
   const handleReport = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -112,8 +125,33 @@ export function IncidentManager({
           </form>
         </Card>
 
-        <Card className="space-y-2 max-h-[430px] overflow-y-auto">
-          <div className="text-xs font-bold text-slate-700">Priority Queue (Weighted + Aging Score)</div>
+        <Card className="space-y-2.5 max-h-[470px] overflow-y-auto">
+          <div className="flex items-center justify-between">
+            <div className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+              <BarChart3 className="w-3.5 h-3.5 text-teal-700" />
+              Priority Queue (Weighted + Aging Score)
+            </div>
+            <span className="text-[11px] font-mono font-semibold text-slate-500 tabular-nums">
+              {incidents.length} total
+            </span>
+          </div>
+          {incidents.length > 0 && (
+            <div className="p-2.5 rounded-xl bg-slate-50/80 border border-slate-200/80">
+              <SafeChartContainer height={110}>
+                <BarChart data={severityChartData} margin={{ top: 4, right: 8, left: -24, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                  <XAxis dataKey="sev" tick={{ fontSize: 10, fill: '#475569' }} axisLine={false} tickLine={false} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 10, fill: '#475569' }} axisLine={false} tickLine={false} />
+                  <Tooltip content={<ChartTooltip unit=" incidents" />} />
+                  <Bar dataKey="count" name="Incidents" radius={[5, 5, 0, 0]} barSize={22}>
+                    {severityChartData.map((entry, idx) => (
+                      <Cell key={idx} fill={entry.color} />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </SafeChartContainer>
+            </div>
+          )}
           {incidents.map((inc) => (
             <div
               key={inc.id}

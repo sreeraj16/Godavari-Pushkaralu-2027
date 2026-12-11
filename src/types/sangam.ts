@@ -155,6 +155,9 @@ export interface Wristband {
   short_code: string;
   nfc_uid?: string;
   status: 'active' | 'revoked' | 'expired';
+  expires_at?: string;
+  revoked_at?: string;
+  revoked_reason?: string;
   issued_at: string;
 }
 
@@ -205,6 +208,12 @@ export interface MissingReport {
   conflict_flag: boolean;
   conflict_payload?: Record<string, unknown>;
   escalated_at?: string;
+  followup_status?: string;
+  last_followup_at?: string;
+  resolved_at?: string;
+  verification_method?: string;
+  device_location_consent_a?: boolean;
+  device_location_consent_b?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -285,6 +294,9 @@ export interface Reunification {
   helpdesk_id?: string;
   handover_method: 'otp' | 'qr_family_match' | 'police_override';
   otp_challenge_id?: string;
+  guardian_id_type?: string;
+  guardian_id_last4?: string;
+  guardian_qr_verified?: boolean;
   requires_dual_approval: boolean;
   staff_approver_1_id?: string;
   staff_approver_1_name?: string;
@@ -339,6 +351,7 @@ export interface Announcement {
   event_id: string;
   helpdesk_id?: string;
   case_code?: string;
+  age_group?: AgeGroup;
   text_en: string;
   text_te: string;
   text_hi: string;

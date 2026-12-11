@@ -7,6 +7,7 @@ import {
   SUPPORTED_LANGUAGES,
 } from './assistantSeed.mjs';
 import { buildIntelSeedData, INTEL_DEMO_USERS } from './intelSeed.mjs';
+import { applyInitialGpsSeedAggregation, buildAddonSeedData } from './addonSeed.mjs';
 
 export const EVENT_ID = '11111111-1111-1111-1111-111111112027';
 
@@ -307,8 +308,8 @@ export async function buildInitialDatabase(privateKeyHex) {
     const surname = surnames[(f - 1) % surnames.length];
     const lang = langs[(f - 1) % langs.length];
     const leaderName = `${adultFirst[(f - 1) % adultFirst.length]} ${surname}`;
-    const phone = `+9198480${String(10000 + f * 13).padStart(5, '0')}`;
-    const emergency = `+9194400${String(20000 + f * 17).padStart(5, '0')}`;
+    const phone = f === 1 ? '+918688662320' : `+9198480${String(10000 + f * 13).padStart(5, '0')}`;
+    const emergency = f === 1 ? '+918688662320' : `+9194400${String(20000 + f * 17).padStart(5, '0')}`;
 
     families.push({
       id: famId,
@@ -603,9 +604,10 @@ export async function buildInitialDatabase(privateKeyHex) {
       event_id: EVENT_ID,
       helpdesk_id: helpdesks[1].id,
       case_code: 'FND-3011',
-      text_en: 'Attention: A child (~7 yrs, red shirt, blue shorts) is safe with volunteers at Help Point B (Kotilingala Ghat). Guardians please contact nearest help desk.',
-      text_te: 'గమనిక: సుమారు 7 సంవత్సరాల బాలుడు (ఎరుపు చొక్కా, నీలం నిక్కరు) సహాయ కేంద్రం B (కోటిలింగాల ఘాట్) వద్ద సురక్షితంగా ఉన్నారు. తల్లిదండ్రులు సమీప సహాయ కేంద్రాన్ని సంప్రదించండి.',
-      text_hi: 'ध्यान दें: लगभग 7 वर्ष का बच्चा (लाल शर्ट, नीला निक्कर) सहायता केंद्र B (कोटिलिंगाला घाट) पर सुरक्षित है। अभिभावक निकटतम सहायता केंद्र पर संपर्क करें।',
+      age_group: 'child',
+      text_en: 'Attention: An unaccompanied minor (~7 yrs) is safe with SANGAMA volunteers. Guardians please verify identity with your Family Card at the nearest Help Point.',
+      text_te: 'గమనిక: సుమారు 7 సంవత్సరాల బాలుడు వాలంటీర్ల వద్ద సురక్షితంగా ఉన్నారు. తల్లిదండ్రులు సమీప సహాయ కేంద్రంలో మీ ఫ్యామిలీ కార్డుతో గుర్తింపు నిర్ధారించండి.',
+      text_hi: 'ध्यान दें: लगभग 7 वर्ष का एक बच्चा स्वयंसेवकों के पास सुरक्षित है। अभिभावक निकटतम सहायता केंद्र पर अपने फ़ैमिली कार्ड से पहचान सत्यापित करें।',
       is_active: true,
       expires_at: new Date(now.getTime() + 6 * 3600000).toISOString(),
       created_at: minsAgo(10),
@@ -626,7 +628,7 @@ export async function buildInitialDatabase(privateKeyHex) {
     },
   ];
 
-  return {
+  const db = {
     events,
     helpdesks,
     poles,
@@ -692,5 +694,8 @@ export async function buildInitialDatabase(privateKeyHex) {
     assistant_feedback: [],
     assistant_unanswered: INITIAL_UNANSWERED,
     ...buildIntelSeedData(),
+    ...(await buildAddonSeedData({ families, missingReports: missing_reports, privateKeyHex })),
   };
+  applyInitialGpsSeedAggregation(db);
+  return db;
 }

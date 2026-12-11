@@ -1,0 +1,78 @@
+{
+  "common": {
+    "appName": "ସଙ୍ଗମା (SANGAMA)",
+    "loading": "ଲୋଡ୍ ହେଉଛି...",
+    "save": "ସଂରକ୍ଷଣ କରନ୍ତୁ",
+    "cancel": "ବାତିଲ୍ କରନ୍ତୁ",
+    "confirm": "ନିଶ୍ଚିତ କରନ୍ତୁ",
+    "yes": "ହଁ",
+    "no": "ନା",
+    "offlineNotice": "ଇଣ୍ଟରନେଟ୍ ନାହିଁ। ଆପଣଙ୍କ ତଥ୍ୟ ଏହି ଡିଭାଇସରେ ସୁରକ୍ଷିତ ଭାବେ ରହିଛି।",
+    "memberCount_one": "{{count}} ପରିବାର ସଦସ୍ୟ",
+    "memberCount_other": "{{count}} ପରିବାର ସଦସ୍ୟ"
+  },
+  "registration": {
+    "title": "ପରିବାର ସୁରକ୍ଷା ପଞ୍ଜୀକରଣ",
+    "submitButton": "ପରିବାର ପଞ୍ଜୀକରଣ କରି QR ନିଅନ୍ତୁ",
+    "consentPrompt": "ହଜିଯାଇଥିବା ଲୋକଙ୍କୁ ଖୋଜିବା ପାଇଁ କେବଳ {{expiryDate}} ପର୍ଯ୍ୟନ୍ତ ଏହି ତଥ୍ୟ ରଖିବାକୁ ମୁଁ ସମ୍ମତି ଦେଉଛି।",
+    "addMember": "ସଦସ୍ୟ ଯୋଡ଼ନ୍ତୁ",
+    "removeMember": "ହଟାନ୍ତୁ"
+  },
+  "familyQr": {
+    "regSuccess": "ପରିବାର ପଞ୍ଜୀକରଣ ସଫଳ ହୋଇଛି",
+    "qrReady": "ଆପଣଙ୍କ ପରିବାର କାର୍ଡ ପ୍ରସ୍ତୁତ ଅଛି",
+    "downloadPng": "PNG ଡାଉନଲୋଡ୍",
+    "downloadPdf": "ପାସ୍ PDF ଡାଉନଲୋଡ୍",
+    "print": "ପ୍ରିଣ୍ଟ କରନ୍ତୁ",
+    "saveDevice": "ଫୋନରେ ସେଭ୍ କରନ୍ତୁ",
+    "recoverTitle": "ହଜିଥିବା QR ପୁନରୁଦ୍ଧାର",
+    "scanHistoryTitle": "QR ସ୍କାନ୍ ଇତିହାସ"
+  },
+  "missing": {
+    "reportedNotice": "ପରିବାରର ଜଣେ ସଦସ୍ୟ ନିଖୋଜ ଥିବା ରିପୋର୍ଟ ହୋଇଛି",
+    "reportButton": "ନିଖୋଜ ରିପୋର୍ଟ ଦାଖଲ କରନ୍ତୁ",
+    "stayCalmGuidance": "ଶାନ୍ତ ରୁହନ୍ତୁ ଏବଂ ନିକଟସ୍ଥ ସହାୟତା କେନ୍ଦ୍ର ପାଖରେ ରୁହନ୍ତୁ। ସ୍ୱେଚ୍ଛାସେବୀ ଖୋଜୁଛନ୍ତି।"
+  },
+  "reunification": {
+    "followupQuestion": "ଆପଣ ଆପଣଙ୍କ ପରିବାର ସଦସ୍ୟଙ୍କ ସହ ପୁଣି ମିଶିଲେ କି?",
+    "stillInvestigating": "ଆପଣଙ୍କ ମାମଲାର ତଦନ୍ତ ଏବେ ବି ଜାରି ରହିଛି",
+    "resolvedSuccess": "ଆପଣଙ୍କ ମାମଲା ସଫଳତାର ସହ ସମାଧାନ ହୋଇଛି",
+    "yesButton": "ହଁ, ଆମେ ମିଶିଲୁ",
+    "noButton": "ନା, ଏପର୍ଯ୍ୟନ୍ତ ନୁହେଁ",
+    "verifyQrTitle": "ମିଳନ ନିଶ୍ଚିତ କରିବାକୁ ଦୁଇଟି QR ସ୍କାନ୍ କରନ୍ତୁ"
+  },
+  "crowd": {
+    "heavyCrowdMovement": "ଏହି ଅଞ୍ଚଳରେ ପ୍ରବଳ ଭିଡ଼ ଦେଖାଦେଇଛି",
+    "consentToggle": "ଘାଟ ସୁରକ୍ଷା ପାଇଁ ଅଜ୍ଞାତ ଲୋକେସନ୍ ସେୟାର କରନ୍ତୁ",
+    "sharingOn": "ସେୟାରିଂ ଚାଲୁ ଅଛି",
+    "withdrawButton": "ସେୟାରିଂ ବନ୍ଦ କରନ୍ତୁ",
+    "suppressedNotice": "ଗୋପନୀୟତା ପାଇଁ K={{k}} ଡିଭାଇସ୍‌ରୁ କମ୍ ତଥ୍ୟ ଲୁଚାଯାଇଛି"
+  },
+  "emergency": {
+    "nearbyEmergency": "ନିକଟରେ ଏକ ଜରୁରୀକାଳୀନ ପରିସ୍ଥିତି ରିପୋର୍ଟ ହୋଇଛି",
+    "callHelpline": "ତୁରନ୍ତ 112 କିମ୍ବା 108 କୁ କଲ୍ କରନ୍ତୁ"
+  },
+  "ambulance": {
+    "dispatchTitle": "ଆମ୍ବୁଲାନ୍ସ ସମନ୍ୱୟ",
+    "approveDispatch": "ଆମ୍ବୁଲାନ୍ସ ପଠାଇବାକୁ ଅନୁମୋଦନ କରନ୍ତୁ"
+  },
+  "traffic": {
+    "statusTitle": "ରାସ୍ତା ଓ ଟ୍ରାଫିକ୍ ସୂଚନା",
+    "diversionNotice": "ଦୟାକରି ଟ୍ରାଫିକ୍ ପୋଲିସର ବିକଳ୍ପ ମାର୍ଗ ସୂଚନା ମାନନ୍ତୁ"
+  },
+  "helpdesk": {
+    "moveToHelpdesk": "ଦୟାକରି ନିର୍ଦ୍ଧାରିତ ସହାୟତା କେନ୍ଦ୍ର ଆଡ଼କୁ ଯାଆନ୍ତୁ",
+    "scanButton": "ପରିବାର କିମ୍ବା ସଦସ୍ୟ QR ସ୍କାନ୍ କରନ୍ତୁ"
+  },
+  "dashboard": {
+    "controlRoomTitle": "ନିୟନ୍ତ୍ରଣ କକ୍ଷ",
+    "auditTitle": "ମିଳନ ଅଡିଟ୍ ବିବରଣୀ"
+  },
+  "settings": {
+    "languageLabel": "ଭାଷା ବାଛନ୍ତୁ",
+    "largeText": "ବଡ଼ ଅକ୍ଷର",
+    "highContrast": "ଉଚ୍ଚ କଣ୍ଟ୍ରାଷ୍ଟ",
+    "voiceReadAloud": "ବଡ଼ ପାଟିରେ ପଢ଼ନ୍ତୁ",
+    "voiceUnavailable": "ଏହି ଭାଷା ପାଇଁ ଭଏସ୍ ଉପଲବ୍ଧ ନାହିଁ; ଲିଖିତ ନିର୍ଦ୍ଦେଶ ଦେଖାଯାଉଛି।"
+  }
+}

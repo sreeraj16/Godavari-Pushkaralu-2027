@@ -23,8 +23,13 @@ import type {
 } from '@/types/sangam';
 
 const HUB_URL = import.meta.env.VITE_LOCAL_HUB_URL || 'http://localhost:8787';
-const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
-const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY;
+const SUPABASE_URL =
+  import.meta.env.VITE_SUPABASE_URL ||
+  (typeof __SUPABASE_URL__ !== 'undefined' ? __SUPABASE_URL__ : '');
+const SUPABASE_ANON_KEY =
+  import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+  import.meta.env.VITE_SUPABASE_ANON_KEY ||
+  (typeof __SUPABASE_KEY__ !== 'undefined' ? __SUPABASE_KEY__ : '');
 const APP_MODE = import.meta.env.VITE_APP_MODE || 'auto';
 
 export const isSupabaseConfigured =
@@ -61,6 +66,7 @@ export interface BootstrapPayload {
   notifications: NotificationItem[];
   lost_items: LostItem[];
   public_key?: string;
+  helpdesk_crowd_status?: Record<string, 'open' | 'crowded' | 'closed'>;
   stats?: {
     registered_count: number;
     active_cases_count: number;
@@ -121,6 +127,9 @@ export async function syncBootstrapToDexie(user?: AuthUser | null, isSimulatedOf
       const data = await hubFetch<BootstrapPayload>('/api/bootstrap', {}, user?.id);
       if (data.public_key) {
         localStorage.setItem('sangam_public_key', data.public_key);
+      }
+      if (data.helpdesk_crowd_status) {
+        localStorage.setItem('sangam_helpdesk_crowd_status', JSON.stringify(data.helpdesk_crowd_status));
       }
 
       await offlineDb.transaction(
@@ -196,7 +205,32 @@ export async function syncBootstrapToDexie(user?: AuthUser | null, isSimulatedOf
 
       return data;
     } catch {
-      // Fall through to Dexie cache when network fails
+      // Fallback: if Supabase is configured (e.g. remote Vercel without local Camp-Hub),
+      // sync public non-PII operational tables (events, helpdesks, poles, announcements)
+      if (isSupabaseConfigured && supabase) {
+        try {
+          const [{ data: ev }, { data: hd }, { data: pl }, { data: an }] = await Promise.all([
+            supabase.from('events').select('*').limit(5),
+            supabase.from('helpdesks').select('*').limit(50),
+            supabase.from('location_poles').select('*').limit(100),
+            supabase.from('announcements').select('*').eq('is_active', true).limit(30),
+          ]);
+          if (ev?.length || hd?.length || pl?.length || an?.length) {
+            await offlineDb.transaction(
+              'rw',
+              [offlineDb.events, offlineDb.helpdesks, offlineDb.poles, offlineDb.announcements],
+              async () => {
+                if (ev?.length) await offlineDb.events.bulkPut(ev as EventConfig[]);
+                if (hd?.length) await offlineDb.helpdesks.bulkPut(hd as Helpdesk[]);
+                if (pl?.length) await offlineDb.poles.bulkPut(pl as LocationPole[]);
+                if (an?.length) await offlineDb.announcements.bulkPut(an as Announcement[]);
+              }
+            );
+          }
+        } catch {
+          // Fall through to Dexie cache cleanly if Supabase tables aren't migrated yet
+        }
+      }
     }
   }
 

@@ -36,17 +36,21 @@ export function BandQrPreview({ wristband }: { wristband: Wristband }) {
       ) : (
         <div className="w-20 h-20 bg-slate-200 rounded-lg animate-pulse" />
       )}
-      <div className="text-xs space-y-1">
-        <div className="font-mono text-base font-bold text-teal-900">{wristband.short_code}</div>
-        <div className="text-slate-500 font-mono truncate max-w-[170px]">Token: {wristband.token.slice(0, 12)}...</div>
+      <div className="text-xs space-y-1 flex-1 min-w-0">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-mono text-base font-extrabold text-teal-950">{wristband.short_code}</span>
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-teal-100 text-teal-900 border border-teal-300 text-[10px] font-bold">
+            <Nfc className="w-3 h-3" /> NFC + Helpline 100 / 1098
+          </span>
+        </div>
         <div className="flex items-center gap-1">
           {sigValid ? (
             <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
-              <CheckCircle2 className="w-3.5 h-3.5" /> Ed25519 Verified Offline
+              <CheckCircle2 className="w-3.5 h-3.5" /> Verified Offline Pass
             </span>
           ) : (
             <span className="inline-flex items-center gap-1 text-amber-700 font-semibold">
-              <ShieldAlert className="w-3.5 h-3.5" /> Signature Check Pending
+              <ShieldAlert className="w-3.5 h-3.5" /> Verification Pending
             </span>
           )}
         </div>
@@ -192,7 +196,7 @@ export function BandScannerPanel({
           <Input
             value={rawPayload}
             onChange={(e) => setRawPayload(e.target.value)}
-            placeholder="Paste SANGAM1:... QR payload"
+            placeholder="Paste scanned band code text"
             aria-label="Raw QR Payload"
           />
           <Button

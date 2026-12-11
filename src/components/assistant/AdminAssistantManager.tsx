@@ -12,9 +12,10 @@ import {
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, Tooltip, XAxis, YAxis } from 'recharts';
 import { useSangam } from '@/context/SangamContext';
-import { Button, Card, Input, Select } from '@/components/ui/Primitives';
+import { Button, Card, Input, KpiCard, Select } from '@/components/ui/Primitives';
+import { CHART_COLORS, ChartTooltip, SafeChartContainer } from '@/components/ui/Charts';
 import {
   fetchAdminKnowledge,
   fetchAssistantAnalytics,
@@ -565,56 +566,76 @@ export function AdminAssistantManager() {
           {analytics && (
             <>
               <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-                <div className="p-3 rounded-xl bg-teal-50 border border-teal-200">
-                  <div className="text-[11px] font-semibold text-teal-800">Total Queries</div>
-                  <div className="text-2xl font-extrabold text-teal-950">{analytics.total_queries}</div>
-                </div>
-                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
-                  <div className="text-[11px] font-semibold text-emerald-800">Deflection Rate</div>
-                  <div className="text-2xl font-extrabold text-emerald-950">{analytics.deflection_rate}%</div>
-                </div>
-                <div className="p-3 rounded-xl bg-orange-50 border border-orange-200">
-                  <div className="text-[11px] font-semibold text-orange-800">Escalated to Human</div>
-                  <div className="text-2xl font-extrabold text-orange-950">{analytics.escalated_count}</div>
-                </div>
-                <div className="p-3 rounded-xl bg-sky-50 border border-sky-200">
-                  <div className="text-[11px] font-semibold text-sky-800">Avg Handover Time</div>
-                  <div className="text-2xl font-extrabold text-sky-950">{analytics.avg_handover_secs}s</div>
-                </div>
-                <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200">
-                  <div className="text-[11px] font-semibold text-indigo-800">Helpful Feedback</div>
-                  <div className="text-2xl font-extrabold text-indigo-950">{analytics.feedback_score_pct}%</div>
-                </div>
+                <KpiCard tone="teal" label="Total Queries" value={analytics.total_queries} />
+                <KpiCard tone="emerald" label="Deflection Rate" value={`${analytics.deflection_rate}%`} />
+                <KpiCard tone="orange" label="Escalated to Human" value={analytics.escalated_count} />
+                <KpiCard tone="sky" label="Avg Handover Time" value={`${analytics.avg_handover_secs}s`} />
+                <KpiCard tone="indigo" label="Helpful Feedback" value={`${analytics.feedback_score_pct}%`} />
               </div>
 
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                <div className="p-3 rounded-2xl border border-slate-200 bg-white">
-                  <div className="text-xs font-bold text-slate-800 mb-2">Queries by Language</div>
-                  <div className="h-44">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={analytics.by_language}>
-                        <CartesianGrid strokeDasharray="3 3" />
-                        <XAxis dataKey="language" />
-                        <YAxis allowDecimals={false} />
-                        <Tooltip />
-                        <Bar dataKey="count" fill="#0f766e" radius={[6, 6, 0, 0]} />
-                      </BarChart>
-                    </ResponsiveContainer>
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                <div className="lg:col-span-4 p-3.5 rounded-2xl border border-slate-200/85 bg-white space-y-2">
+                  <div className="text-xs font-bold text-slate-800">AI Self-Service vs. Human Escalation</div>
+                  <div className="relative">
+                    <SafeChartContainer height={175}>
+                      <PieChart>
+                        <Pie
+                          data={[
+                            {
+                              name: 'Self-Served (AI)',
+                              value: Math.max(0, analytics.total_queries - analytics.escalated_count),
+                              color: CHART_COLORS.emerald,
+                            },
+                            { name: 'Escalated', value: analytics.escalated_count, color: CHART_COLORS.saffron },
+                          ]}
+                          dataKey="value"
+                          nameKey="name"
+                          cx="50%"
+                          cy="50%"
+                          innerRadius={42}
+                          outerRadius={64}
+                          paddingAngle={3}
+                          strokeWidth={0}
+                        >
+                          <Cell fill={CHART_COLORS.emerald} />
+                          <Cell fill={CHART_COLORS.saffron} />
+                        </Pie>
+                        <Tooltip content={<ChartTooltip unit=" queries" />} />
+                      </PieChart>
+                    </SafeChartContainer>
+                    <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                      <span className="font-heading text-lg font-extrabold text-slate-900 tabular-nums">
+                        {analytics.deflection_rate}%
+                      </span>
+                      <span className="text-[10px] font-semibold text-slate-500">Deflected</span>
+                    </div>
                   </div>
                 </div>
-                <div className="p-3 rounded-2xl border border-slate-200 bg-white">
-                  <div className="text-xs font-bold text-slate-800 mb-2">Top Pilgrim Intents</div>
-                  <div className="h-44">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={analytics.top_intents}>
-                        <CartesianGrid strokeDasharray="3 3" />
-                        <XAxis dataKey="intent" />
-                        <YAxis allowDecimals={false} />
-                        <Tooltip />
-                        <Bar dataKey="count" fill="#ea580c" radius={[6, 6, 0, 0]} />
-                      </BarChart>
-                    </ResponsiveContainer>
-                  </div>
+
+                <div className="lg:col-span-4 p-3.5 rounded-2xl border border-slate-200/85 bg-white space-y-2">
+                  <div className="text-xs font-bold text-slate-800">Queries by Language</div>
+                  <SafeChartContainer height={175}>
+                    <BarChart data={analytics.by_language} margin={{ top: 6, right: 8, left: -20, bottom: 0 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                      <XAxis dataKey="language" tick={{ fontSize: 11, fill: '#475569' }} axisLine={false} tickLine={false} />
+                      <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#475569' }} axisLine={false} tickLine={false} />
+                      <Tooltip content={<ChartTooltip unit=" queries" />} />
+                      <Bar dataKey="count" name="Queries" fill={CHART_COLORS.teal} radius={[6, 6, 0, 0]} barSize={24} />
+                    </BarChart>
+                  </SafeChartContainer>
+                </div>
+
+                <div className="lg:col-span-4 p-3.5 rounded-2xl border border-slate-200/85 bg-white space-y-2">
+                  <div className="text-xs font-bold text-slate-800">Top Pilgrim Intents</div>
+                  <SafeChartContainer height={175}>
+                    <BarChart data={analytics.top_intents} margin={{ top: 6, right: 8, left: -20, bottom: 0 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                      <XAxis dataKey="intent" tick={{ fontSize: 10, fill: '#475569' }} axisLine={false} tickLine={false} />
+                      <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#475569' }} axisLine={false} tickLine={false} />
+                      <Tooltip content={<ChartTooltip unit=" queries" />} />
+                      <Bar dataKey="count" name="Queries" fill={CHART_COLORS.saffron} radius={[6, 6, 0, 0]} barSize={22} />
+                    </BarChart>
+                  </SafeChartContainer>
                 </div>
               </div>
             </>

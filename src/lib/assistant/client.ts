@@ -33,33 +33,36 @@ export async function syncAssistantOfflinePack(isOffline: boolean): Promise<{
           supabase.from('pilgrim_facilities').select('*, facility_operating_status(opens,closes,status)'),
           supabase.from('supported_languages').select('*').eq('enabled', true).order('sort_order'),
         ]);
-        const faqs: OfflineFaqEntry[] = (docs || []).map((d: Record<string, unknown>) => ({
-          id: String(d.id),
-          topic: String(d.topic),
-          title_i18n: (d.title_i18n as Record<string, string>) || {},
-          body_i18n: (d.body_i18n as Record<string, string>) || {},
-          source_name: (d.official_information_sources as { name?: string } | null)?.name || 'Official Bulletin',
-          verified_at: String(d.verified_at || '2026-12-01').slice(0, 10),
-          is_demo: Boolean(d.is_demo),
-        }));
-        const facilities: PilgrimFacility[] = (facs || []).map((f: Record<string, unknown>) => {
-          const st = (f.facility_operating_status as { opens?: string; closes?: string; status?: string } | null) || {};
-          return {
-            ...(f as unknown as PilgrimFacility),
-            opens: st.opens || '04:00',
-            closes: st.closes || '22:00',
-            status: (st.status as PilgrimFacility['status']) || 'open',
-          };
-        });
-        await offlineDb.transaction('rw', [offlineDb.offline_faqs, offlineDb.pilgrim_facilities, offlineDb.supported_languages], async () => {
-          await offlineDb.offline_faqs.clear();
-          await offlineDb.offline_faqs.bulkPut(faqs);
-          await offlineDb.pilgrim_facilities.clear();
-          await offlineDb.pilgrim_facilities.bulkPut(facilities);
-          if (langs) await offlineDb.supported_languages.bulkPut(langs as SupportedLanguage[]);
-        });
-        return { faqs, facilities };
-      } else {
+        if (docs && docs.length > 0) {
+          const faqs: OfflineFaqEntry[] = docs.map((d: Record<string, unknown>) => ({
+            id: String(d.id),
+            topic: String(d.topic),
+            title_i18n: (d.title_i18n as Record<string, string>) || {},
+            body_i18n: (d.body_i18n as Record<string, string>) || {},
+            source_name: (d.official_information_sources as { name?: string } | null)?.name || 'Official Bulletin',
+            verified_at: String(d.verified_at || '2026-12-01').slice(0, 10),
+            is_demo: Boolean(d.is_demo),
+          }));
+          const facilities: PilgrimFacility[] = (facs || []).map((f: Record<string, unknown>) => {
+            const st = (f.facility_operating_status as { opens?: string; closes?: string; status?: string } | null) || {};
+            return {
+              ...(f as unknown as PilgrimFacility),
+              opens: st.opens || '04:00',
+              closes: st.closes || '22:00',
+              status: (st.status as PilgrimFacility['status']) || 'open',
+            };
+          });
+          await offlineDb.transaction('rw', [offlineDb.offline_faqs, offlineDb.pilgrim_facilities, offlineDb.supported_languages], async () => {
+            await offlineDb.offline_faqs.clear();
+            await offlineDb.offline_faqs.bulkPut(faqs);
+            await offlineDb.pilgrim_facilities.clear();
+            await offlineDb.pilgrim_facilities.bulkPut(facilities);
+            if (langs) await offlineDb.supported_languages.bulkPut(langs as SupportedLanguage[]);
+          });
+          return { faqs, facilities };
+        }
+      }
+      {
         const res = await hubFetch<{
           faqs: OfflineFaqEntry[];
           facilities: PilgrimFacility[];
@@ -107,7 +110,7 @@ export async function queryOfflineFaqPack(
   ]);
 
   // Safety check offline for emergency & lost child
-  if (/(emergency|ambulance|108|112|heart|unconscious|drown|అత్యవసర|आपातकाल|ଆପାତକାଳୀନ|அவசரம்)/i.test(qLower)) {
+  if (/(emergency|ambulance|police|\b100\b|\b108\b|\b112\b|\b1098\b|heart|unconscious|drown|అత్యవసర|అంబులెన్స్|పోలీస|పోలీస్|आपातकाल|एम्बुलेंस|पुलिस|ଆପାତକାଳୀନ|ଆମ୍ବୁଲାନ୍ସ|ପୋଲିସ|அவசரம்|ஆம்புலன்ஸ்|போலீஸ்|காவல்|ಪೊಲೀಸ್|ಆಂಬ್ಯುಲೆನ್ಸ್|পুলিশ|অ্যাম্বুলেন্স)/i.test(qLower)) {
     const meds = facilities
       .filter((f) => f.type === 'medical')
       .map((f) => ({ ...f, distance_m: haversineMeters(location?.lat || 17.0005, location?.lng || 81.7704, f.lat, f.lng) }))
@@ -325,15 +328,39 @@ export async function sendAssistantQuery(params: {
   if (params.isOffline || !navigator.onLine) {
     return queryOfflineFaqPack(params.query, params.language || 'en', params.location);
   }
-  if (isSupabaseConfigured && supabase) {
-    const { data, error } = await supabase.functions.invoke('assistant-query', { body: params });
-    if (error) throw error;
-    return data as AssistantQueryResponse;
+  const isLocalHost =
+    typeof window !== 'undefined' &&
+    ['localhost', '127.0.0.1'].includes(window.location.hostname);
+
+  if (isLocalHost) {
+    try {
+      return await hubFetch<AssistantQueryResponse>('/api/assistant/query', {
+        method: 'POST',
+        body: JSON.stringify(params),
+      });
+    } catch {
+      return queryOfflineFaqPack(params.query, params.language || 'en', params.location);
+    }
   }
-  return hubFetch<AssistantQueryResponse>('/api/assistant/query', {
-    method: 'POST',
-    body: JSON.stringify(params),
-  });
+
+  if (isSupabaseConfigured && supabase) {
+    try {
+      const { data, error } = await supabase.functions.invoke('assistant-query', { body: params });
+      if (!error && data && typeof data === 'object' && 'message' in data) {
+        return data as AssistantQueryResponse;
+      }
+    } catch {
+      // Edge Function unavailable; fall back to camp hub / offline pack
+    }
+  }
+  try {
+    return await hubFetch<AssistantQueryResponse>('/api/assistant/query', {
+      method: 'POST',
+      body: JSON.stringify(params),
+    });
+  } catch {
+    return queryOfflineFaqPack(params.query, params.language || 'en', params.location);
+  }
 }
 
 export async function submitHelpdeskConsentDraft(params: {
@@ -342,12 +369,21 @@ export async function submitHelpdeskConsentDraft(params: {
   location?: { lat?: number; lng?: number; pole_code?: string; ghat_name?: string };
   summary: string;
 }): Promise<{ escalation: AssistantEscalation; message: string }> {
-  if (isSupabaseConfigured && supabase) {
-    const { data, error } = await supabase.functions.invoke('assistant-query', {
-      body: { ...params, consent_helpdesk_draft: true, query: params.summary },
-    });
-    if (error) throw error;
-    return data;
+  const isLocalHost =
+    typeof window !== 'undefined' &&
+    ['localhost', '127.0.0.1'].includes(window.location.hostname);
+
+  if (!isLocalHost && isSupabaseConfigured && supabase) {
+    try {
+      const { data, error } = await supabase.functions.invoke('assistant-query', {
+        body: { ...params, consent_helpdesk_draft: true, query: params.summary },
+      });
+      if (!error && data && typeof data === 'object' && 'escalation' in data) {
+        return data;
+      }
+    } catch {
+      // Fall back to local camp hub
+    }
   }
   return hubFetch('/api/assistant/consent-helpdesk', {
     method: 'POST',
@@ -360,19 +396,29 @@ export async function fetchConversationState(conversationId: string): Promise<{
   escalation?: AssistantEscalation;
 }> {
   if (isSupabaseConfigured && supabase) {
-    const [{ data: msgs }, { data: esc }] = await Promise.all([
-      supabase.from('assistant_messages').select('*').eq('conversation_id', conversationId).order('created_at'),
-      supabase.from('assistant_escalations').select('*').eq('conversation_id', conversationId).maybeSingle(),
-    ]);
-    return { messages: (msgs || []) as AssistantMessage[], escalation: esc as AssistantEscalation | undefined };
+    try {
+      const [{ data: msgs, error: mErr }, { data: esc, error: eErr }] = await Promise.all([
+        supabase.from('assistant_messages').select('*').eq('conversation_id', conversationId).order('created_at'),
+        supabase.from('assistant_escalations').select('*').eq('conversation_id', conversationId).maybeSingle(),
+      ]);
+      if (!mErr && !eErr && ((msgs && msgs.length > 0) || esc)) {
+        return { messages: (msgs || []) as AssistantMessage[], escalation: esc as AssistantEscalation | undefined };
+      }
+    } catch {
+      // Fall back to camp hub
+    }
   }
   return hubFetch(`/api/assistant/conversation/${conversationId}`);
 }
 
 export async function sendAssistantFeedback(messageId: string, helpful: boolean, comment?: string) {
   if (isSupabaseConfigured && supabase) {
-    await supabase.from('assistant_feedback').insert({ message_id: messageId, helpful, comment });
-    return;
+    try {
+      const { error } = await supabase.from('assistant_feedback').insert({ message_id: messageId, helpful, comment });
+      if (!error) return;
+    } catch {
+      // Fall back to camp hub
+    }
   }
   await hubFetch('/api/assistant/feedback', {
     method: 'POST',
@@ -388,15 +434,19 @@ export async function fetchFacilities(params?: {
   ghat_name?: string;
   isOffline?: boolean;
 }): Promise<{ facilities: PilgrimFacility[]; origin: { lat: number; lng: number; label: string; pole_code?: string } }> {
-  if (params?.isOffline || !navigator.onLine) {
+  const fallbackOffline = async () => {
     const all = await offlineDb.pilgrim_facilities.toArray();
     const lat = params?.lat || 17.0005;
     const lng = params?.lng || 81.7704;
     const filtered = all
-      .filter((f) => !params?.type || f.type === params.type)
+      .filter((f) => (!params?.type || f.type === params.type) && (!params?.ghat_name || (f.ghat_name || '').toLowerCase().includes(params.ghat_name.toLowerCase())))
       .map((f) => ({ ...f, distance_m: haversineMeters(lat, lng, f.lat, f.lng) }))
       .sort((a, b) => (a.distance_m || 0) - (b.distance_m || 0));
     return { facilities: filtered, origin: { lat, lng, label: params?.pole_code || 'Offline Cache' } };
+  };
+
+  if (params?.isOffline || !navigator.onLine) {
+    return fallbackOffline();
   }
   const qs = new URLSearchParams();
   if (params?.type) qs.set('type', params.type);
@@ -404,7 +454,11 @@ export async function fetchFacilities(params?: {
   if (params?.lat) qs.set('lat', String(params.lat));
   if (params?.lng) qs.set('lng', String(params.lng));
   if (params?.ghat_name) qs.set('ghat_name', params.ghat_name);
-  return hubFetch(`/api/facilities?${qs.toString()}`);
+  try {
+    return await hubFetch(`/api/facilities?${qs.toString()}`);
+  } catch {
+    return fallbackOffline();
+  }
 }
 
 export async function fetchAssistantConfig() {

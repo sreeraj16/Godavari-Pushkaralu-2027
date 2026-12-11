@@ -12,10 +12,11 @@ export const DEFAULT_PUBLIC_KEY_HEX =
 
 export interface BandQrPayload {
   v: 1;
+  kind?: 'member' | 'family';
   t: string; // opaque random token
   e: string; // event_id
   s: string; // Ed25519 signature hex
-  c?: string; // printed short_code fallback e.g. K7M-4Q2
+  c?: string; // printed short_code fallback e.g. K7M-4Q2 or FXX-XXX
 }
 
 export function hexToBytes(hex: string): Uint8Array {
@@ -32,16 +33,22 @@ export function bytesToHex(bytes: Uint8Array): string {
 }
 
 export function encodeBandQrPayload(payload: BandQrPayload): string {
-  return `SANGAM1:${payload.t}:${payload.e}:${payload.s}:${payload.c ?? ''}`;
+  const prefix = payload.kind === 'family' ? 'SANGAMF1' : 'SANGAM1';
+  return `${prefix}:${payload.t}:${payload.e}:${payload.s}:${payload.c ?? ''}`;
+}
+
+export function encodeFamilyQrPayload(payload: BandQrPayload): string {
+  return encodeBandQrPayload({ ...payload, kind: 'family' });
 }
 
 export function parseBandQrPayload(raw: string): BandQrPayload | null {
   const trimmed = raw.trim();
-  if (trimmed.startsWith('SANGAM1:')) {
+  if (trimmed.startsWith('SANGAM1:') || trimmed.startsWith('SANGAMF1:')) {
     const parts = trimmed.split(':');
     if (parts.length >= 4 && parts[1] && parts[2] && parts[3]) {
       return {
         v: 1,
+        kind: trimmed.startsWith('SANGAMF1:') ? 'family' : 'member',
         t: parts[1],
         e: parts[2],
         s: parts[3],

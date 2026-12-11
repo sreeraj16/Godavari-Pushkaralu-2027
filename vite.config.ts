@@ -12,9 +12,9 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['favicon.svg'],
       manifest: {
-        name: 'SANGAM - Pushkaralu 2027 Reunification',
-        short_name: 'SANGAM',
-        description: 'Offline-first Missing Person & Child Reunification System for Godavari Pushkaralu 2027',
+        name: 'SANGAMA - Pushkaralu 2027 Family Safety',
+        short_name: 'SANGAMA',
+        description: 'Family Safety & Help System for Godavari Pushkaralu 2027',
         theme_color: '#0f766e',
         background_color: '#fffbf5',
         display: 'standalone',
@@ -36,7 +36,16 @@ export default defineConfig({
             handler: 'CacheFirst',
             options: {
               cacheName: 'osm-tiles',
-              expiration: { maxEntries: 300, maxAgeSeconds: 60 * 60 * 24 * 7 }
+              expiration: { maxEntries: 400, maxAgeSeconds: 60 * 60 * 24 * 7 }
+            }
+          },
+          {
+            urlPattern: /\/api\/(bootstrap|assistant\/offline-pack|assistant\/facilities)/i,
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'sangam-offline-data',
+              networkTimeoutSeconds: 3,
+              expiration: { maxEntries: 50, maxAgeSeconds: 60 * 60 * 24 }
             }
           }
         ]
@@ -61,6 +70,28 @@ export default defineConfig({
     ),
     __AMBULANCE_ENABLED__: JSON.stringify(
       process.env.AMBULANCE_ENABLED === 'true' || process.env.VITE_AMBULANCE_ENABLED === 'true'
+    ),
+    __FAMILY_QR_V2__: JSON.stringify(
+      process.env.FAMILY_QR_V2 === 'true' || process.env.VITE_FAMILY_QR_V2 === 'true'
+    ),
+    __FOLLOWUP_ENABLED__: JSON.stringify(
+      process.env.FOLLOWUP_ENABLED === 'true' || process.env.VITE_FOLLOWUP_ENABLED === 'true'
+    ),
+    __GPS_CROWD_ENABLED__: JSON.stringify(
+      process.env.GPS_CROWD_ENABLED === 'true' || process.env.VITE_GPS_CROWD_ENABLED === 'true'
+    ),
+    __I18N_V2__: JSON.stringify(
+      process.env.I18N_V2 === 'true' || process.env.VITE_I18N_V2 === 'true'
+    ),
+    __SUPABASE_URL__: JSON.stringify(
+      process.env.VITE_SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || ''
+    ),
+    __SUPABASE_KEY__: JSON.stringify(
+      process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+        process.env.VITE_SUPABASE_ANON_KEY ||
+        process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+        ''
     ),
   },
   resolve: {

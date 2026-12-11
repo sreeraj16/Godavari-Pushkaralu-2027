@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   AlertCircle,
+  BarChart3,
   CheckCircle2,
   Clock,
   FileDown,
@@ -15,11 +16,14 @@ import {
   RefreshCw,
   ShieldCheck,
   Sparkles,
+  UserCheck,
   Wifi,
   WifiOff,
 } from 'lucide-react';
+import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, Tooltip, XAxis, YAxis } from 'recharts';
 import { useSangam } from '@/context/SangamContext';
-import { Button, Card, Input, Select, SimulatedBadge, StatusChip } from '@/components/ui/Primitives';
+import { Button, Card, Input, KpiCard, SectionHeader, Select, SimulatedBadge, StatusChip } from '@/components/ui/Primitives';
+import { CHART_COLORS, ChartTooltip, SafeChartContainer } from '@/components/ui/Charts';
 import { BandScannerPanel } from '@/components/qr/QrTools';
 import { PictogramWizard, type PictogramChoice } from '@/components/pictograms/PictogramWizard';
 import { hubFetch, lookupWristbandOfflineOrOnline } from '@/lib/backend/client';
@@ -28,6 +32,9 @@ import { downloadReunificationReceiptPdf } from '@/lib/pdf/generators';
 import { offlineDb } from '@/lib/db/dexie';
 import { ASSISTANT_ENABLED } from '@/lib/assistant/config';
 import { INTEL_ENABLED } from '@/lib/intel/config';
+import { FAMILY_QR_V2, FOLLOWUP_ENABLED } from '@/lib/addons/config';
+import { StaffFamilyQrVerifier } from '@/components/addons/FamilyQrPanel';
+import { StaffFollowupAndQrVerifyPanel } from '@/components/addons/FollowupAndVerificationPanel';
 import { VolunteerEscalationQueue } from '@/components/assistant/VolunteerEscalationQueue';
 import { FieldIncidentPanel } from '@/components/intel/FieldIncidentPanel';
 import type { AgeGroup, CaseUpdate, MissingReport, PotentialMatch, Reunification } from '@/types/sangam';
@@ -70,6 +77,9 @@ export function VolunteerHelpdeskPortal() {
     helpdesks,
     poles,
     pilgrims,
+    wristbands,
+    followupSchedules,
+    caseQrVerifications,
     missingReports,
     foundReports,
     potentialMatches,
@@ -121,12 +131,15 @@ export function VolunteerHelpdeskPortal() {
   const [voiceDraft, setVoiceDraft] = useState('');
   const [listening, setListening] = useState(false);
 
-  // Handover OTP state
+  // Handover OTP & Guardian ID/QR Verification state
   const [activeCaseId, setActiveCaseId] = useState('');
   const [otpChallengeId, setOtpChallengeId] = useState('');
   const [otpHint, setOtpHint] = useState('');
   const [otpInput, setOtpInput] = useState('');
   const [otpVerified, setOtpVerified] = useState(false);
+  const [guardianIdType, setGuardianIdType] = useState<'Family QR Match' | 'Aadhaar Last-4' | 'Govt Photo ID'>('Family QR Match');
+  const [guardianIdLast4, setGuardianIdLast4] = useState('');
+  const [guardianQrMatched, setGuardianQrMatched] = useState(false);
   const [secondApproverId, setSecondApproverId] = useState('user-police-01');
 
   // P2 Lost Items
@@ -340,7 +353,7 @@ export function VolunteerHelpdeskPortal() {
             family_id: familyId,
             pilgrim_id: pilgrimId,
             channel,
-            message: 'SANGAM Help Desk has an urgent update regarding your family member.',
+            message: 'SANGAMA Help Desk has an urgent update about your family member.',
           }),
         },
         user.id
@@ -401,6 +414,10 @@ export function VolunteerHelpdeskPortal() {
 
   const handleApproveHandover = async (mr: MissingReport, slot: 1 | 2) => {
     if (!user) return;
+    if (!otpVerified && !guardianQrMatched && !guardianIdLast4.trim()) {
+      addToast('Verify Guardian OTP, Family QR Match, or enter Guardian ID last-4 digits before handover approval.', 'warning');
+      return;
+    }
     const matched = potentialMatches.find((m) => m.missing_report_id === mr.id && m.status === 'confirmed');
     try {
       const res = await hubFetch<{ reunification: Reunification }>(
@@ -415,6 +432,9 @@ export function VolunteerHelpdeskPortal() {
             helpdesk_id: selectedDeskId,
             handover_method: otpVerified ? 'otp' : 'qr_family_match',
             otp_challenge_id: otpChallengeId || undefined,
+            guardian_id_type: guardianIdType,
+            guardian_id_last4: guardianIdLast4.trim() || undefined,
+            guardian_qr_verified: guardianQrMatched,
             approver_slot: slot,
             second_approver_user_id: slot === 2 ? secondApproverId : undefined,
           }),
@@ -437,21 +457,125 @@ export function VolunteerHelpdeskPortal() {
   const activeReunification = activeCase ? reunifications.find((r) => r.missing_report_id === activeCase.id) : undefined;
   const activeTimeline: CaseUpdate[] = activeCase ? caseUpdates.filter((u) => u.missing_report_id === activeCase.id) : [];
 
+  const isFieldVolunteer = user?.role === 'volunteer';
+  const activeMissingCount = missingReports.filter((m) => m.status !== 'reunited' && m.status !== 'closed').length;
+  const suggestedMatchesCount = potentialMatches.filter((m) => m.status === 'suggested').length;
+  const outboxStats = useMemo(
+    () =>
+      [
+        { name: 'Synced', value: outbox.filter((o) => o.synced === 1).length, color: CHART_COLORS.emerald },
+        { name: 'Pending', value: outbox.filter((o) => o.synced === 0).length, color: CHART_COLORS.amber },
+        { name: 'Conflict', value: outbox.filter((o) => o.synced === 2).length, color: CHART_COLORS.red },
+      ].filter((d) => d.value > 0),
+    [outbox]
+  );
+
+  const intakeByAgeData = useMemo(
+    () => [
+      {
+        group: 'Child',
+        missing: missingReports.filter((m) => m.age_group === 'child' && m.status !== 'closed').length,
+        found: foundReports.filter((f) => f.age_group === 'child').length,
+      },
+      {
+        group: 'Adult',
+        missing: missingReports.filter((m) => m.age_group === 'adult' && m.status !== 'closed').length,
+        found: foundReports.filter((f) => f.age_group === 'adult').length,
+      },
+      {
+        group: 'Elderly',
+        missing: missingReports.filter((m) => m.age_group === 'elderly' && m.status !== 'closed').length,
+        found: foundReports.filter((f) => f.age_group === 'elderly').length,
+      },
+    ],
+    [missingReports, foundReports]
+  );
+
+  React.useEffect(() => {
+    setSelectedDeskId(user?.assigned_helpdesk_id || helpdesks[0]?.id || '');
+    if (user?.role === 'volunteer') {
+      setSubTab((prev) => (prev === 'matching' || prev === 'handover' ? 'intake' : prev));
+    } else if (user?.role === 'helpdesk') {
+      setSubTab((prev) => (prev === 'intake' && suggestedMatchesCount > 0 ? 'matching' : prev));
+    }
+  }, [user?.id, user?.role, user?.assigned_helpdesk_id, helpdesks, suggestedMatchesCount]);
+
+  const volunteerTabs: Array<[SubTab, string]> = isFieldVolunteer
+    ? [
+        ['intake', '1. Field Scan & Intake'],
+        ...(ASSISTANT_ENABLED ? [['escalations', '2. Pilgrim Voice Queries'] as [SubTab, string]] : []),
+        ...(INTEL_ENABLED ? [['field_intel', '3. Field Incidents'] as [SubTab, string]] : []),
+        ['network', `4. Booth Sync (${pendingOutbox.length})`],
+      ]
+    : [
+        ['intake', '1. Scan & Intake'],
+        ['matching', `2. Match & Conflicts (${suggestedMatchesCount})`],
+        ['handover', '3. OTP Handover & Receipt'],
+        ['network', `4. Network Health (${pendingOutbox.length} queued)`],
+        ...(ASSISTANT_ENABLED ? [['escalations', '5. Assistant Queries'] as [SubTab, string]] : []),
+        ...(INTEL_ENABLED ? [['field_intel', '6. Field Incidents'] as [SubTab, string]] : []),
+      ];
+
   return (
     <div className="space-y-5">
+      {/* Role-Specific Station Banner */}
+      <Card className={isFieldVolunteer ? 'border-orange-300 bg-orange-50/50 py-3.5' : 'border-teal-300 bg-teal-50/50 py-3.5'}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="text-[11px] font-extrabold uppercase tracking-wider text-teal-900">
+              {isFieldVolunteer ? 'Field Volunteer Station (Ghat B)' : 'Senior Help Desk Lead Station (Officer)'}
+            </div>
+            <h1 className="font-heading text-lg sm:text-xl font-extrabold text-slate-950">
+              {user?.full_name || 'Help Desk Operations'}
+            </h1>
+            <p className="text-xs text-slate-700">
+              {isFieldVolunteer
+                ? 'Focused on QR/NFC wristband scanning, Found/Missing walk-in intake, voice query replies & field incident reporting.'
+                : 'Authorized for cross-lingual match confirmation, duplicate merge, Guardian OTP / QR handover verification & official PDF receipts.'}
+            </p>
+          </div>
+          <span className="px-3 py-1 rounded-full bg-white border border-slate-300 text-xs font-bold text-slate-800">
+            {user?.badge_id || 'STAFF'}
+          </span>
+        </div>
+      </Card>
+
+      {/* Staff Operational KPI Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <KpiCard
+          tone="red"
+          label="Active Missing"
+          value={activeMissingCount}
+          subtext={`${elderlyMedicalCases.length} elderly/medical priority`}
+          icon={<AlertCircle className="w-4 h-4" />}
+        />
+        <KpiCard
+          tone="amber"
+          label="Found Reports"
+          value={foundReports.length}
+          subtext="Logged by ghat volunteers"
+          icon={<UserCheck className="w-4 h-4" />}
+        />
+        <KpiCard
+          tone="sky"
+          label="Match Suggestions"
+          value={suggestedMatchesCount}
+          subtext={isFieldVolunteer ? 'Escalated to Help Desk Lead' : 'Awaiting your confirmation'}
+          icon={<GitMerge className="w-4 h-4" />}
+        />
+        <KpiCard
+          tone={pendingOutbox.length > 0 ? 'orange' : 'emerald'}
+          label="Offline Sync Queue"
+          value={pendingOutbox.length}
+          subtext={isOffline ? 'Buffering locally (Offline)' : 'Connected to LAN Hub'}
+          icon={isOffline ? <WifiOff className="w-4 h-4" /> : <Wifi className="w-4 h-4" />}
+        />
+      </div>
+
       {/* Sub-navigation */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap gap-2">
-          {(
-            [
-              ['intake', '1. Scan & Intake'],
-              ['matching', `2. Match & Conflicts (${potentialMatches.filter((m) => m.status === 'suggested').length})`],
-              ['handover', '3. OTP Handover & Receipt'],
-              ['network', `4. Network Health (${pendingOutbox.length} queued)`],
-              ...(ASSISTANT_ENABLED ? [['escalations', '5. Assistant Queries'] as [SubTab, string]] : []),
-              ...(INTEL_ENABLED ? [['field_intel', '6. Field Incidents'] as [SubTab, string]] : []),
-            ] as Array<[SubTab, string]>
-          ).map(([id, label]) => (
+          {volunteerTabs.map(([id, label]) => (
             <button
               key={id}
               onClick={() => setSubTab(id)}
@@ -477,6 +601,25 @@ export function VolunteerHelpdeskPortal() {
       {/* TAB 1: INTAKE & SCANNING */}
       {subTab === 'intake' && (
         <div className="space-y-5">
+          {/* Intake by Age Group Graph for Instant Booth Overview */}
+          <Card className="space-y-2">
+            <SectionHeader
+              icon={<BarChart3 className="w-4 h-4 text-teal-700" />}
+              title="Booth Intake Breakdown by Age Group"
+              subtitle="Live comparison of reported missing vs. found pilgrims across age brackets"
+            />
+            <SafeChartContainer height={150}>
+              <BarChart data={intakeByAgeData} margin={{ top: 6, right: 12, left: -20, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                <XAxis dataKey="group" tick={{ fontSize: 11, fill: '#475569' }} axisLine={false} tickLine={false} />
+                <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#475569' }} axisLine={false} tickLine={false} />
+                <Tooltip content={<ChartTooltip />} />
+                <Bar dataKey="missing" name="Missing Reports" fill={CHART_COLORS.red} radius={[5, 5, 0, 0]} barSize={22} />
+                <Bar dataKey="found" name="Found Reports" fill={CHART_COLORS.teal} radius={[5, 5, 0, 0]} barSize={22} />
+              </BarChart>
+            </SafeChartContainer>
+          </Card>
+
           {/* Elderly & Medical Priority Queue */}
           {elderlyMedicalCases.length > 0 && (
             <Card className="border-red-200 bg-red-50/50 space-y-2">
@@ -505,6 +648,9 @@ export function VolunteerHelpdeskPortal() {
           )}
 
           {/* Location Pole QR Autofill */}
+          {FAMILY_QR_V2 && (
+            <StaffFamilyQrVerifier user={user} isOffline={isOffline} addToast={addToast} />
+          )}
           <Card className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="font-bold text-sm text-slate-900 flex items-center gap-2">
@@ -683,7 +829,7 @@ export function VolunteerHelpdeskPortal() {
                         {
                           method: 'POST',
                           body: JSON.stringify({
-                            From: '+919848099111',
+                            From: '+918688662320',
                             Body: 'Child missing near Pushkar Ghat wearing yellow shirt',
                             helpdesk_id: selectedDeskId,
                           }),
@@ -951,6 +1097,42 @@ export function VolunteerHelpdeskPortal() {
                   </div>
                 )}
 
+                <div className="pt-2 border-t space-y-2.5">
+                  <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                    <ShieldCheck className="w-4 h-4 text-orange-600" />
+                    Guardian ID Capture / Family QR Match (Required Before Closing)
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <Select
+                      value={guardianIdType}
+                      onChange={(e) => setGuardianIdType(e.target.value as typeof guardianIdType)}
+                      className="text-xs py-1.5"
+                    >
+                      <option value="Family QR Match">Family QR Match</option>
+                      <option value="Aadhaar Last-4">Aadhaar Last-4</option>
+                      <option value="Govt Photo ID">Govt Photo ID</option>
+                    </Select>
+                    <Input
+                      value={guardianIdLast4}
+                      onChange={(e) => setGuardianIdLast4(e.target.value)}
+                      placeholder="Last 4 digits / Ref (if ID)"
+                      className="text-xs py-1.5"
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={guardianQrMatched ? 'primary' : 'outline'}
+                      onClick={() => {
+                        setGuardianQrMatched(true);
+                        addToast('Guardian Family QR / ID proof verified for handover.', 'success');
+                      }}
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      {guardianQrMatched ? 'QR / ID Verified' : 'Verify Family QR'}
+                    </Button>
+                  </div>
+                </div>
+
                 <div className="pt-2 border-t space-y-2">
                   <div className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
                     <ShieldCheck className="w-4 h-4 text-teal-700" />
@@ -1038,6 +1220,21 @@ export function VolunteerHelpdeskPortal() {
               </div>
             )}
           </Card>
+          {FOLLOWUP_ENABLED && (
+            <div className="lg:col-span-2">
+              <StaffFollowupAndQrVerifyPanel
+                user={user}
+                demoUsers={demoUsers}
+                missingReports={missingReports}
+                wristbands={wristbands}
+                helpdesks={helpdesks}
+                followups={followupSchedules}
+                verifications={caseQrVerifications}
+                onUpdated={refreshData}
+                addToast={addToast}
+              />
+            </div>
+          )}
         </div>
       )}
 
@@ -1046,15 +1243,85 @@ export function VolunteerHelpdeskPortal() {
         <div className="space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="font-bold text-slate-900">Network Health & Sync Outbox Panel</h2>
+              <h2 className="font-bold text-slate-900">Sync &amp; Connection Status</h2>
               <p className="text-xs text-slate-600">
-                An offline help point never appears fully synced until its outbox drains.
+                Offline records sync automatically when internet returns.
               </p>
             </div>
             <Button onClick={syncNow} disabled={isOffline || pendingOutbox.length === 0}>
               <RefreshCw className="w-4 h-4" />
               Flush Outbox ({pendingOutbox.length})
             </Button>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <Card className="lg:col-span-5 space-y-2.5">
+              <SectionHeader
+                icon={<BarChart3 className="w-4 h-4 text-teal-700" />}
+                title="Outbox Sync Health"
+                subtitle="Local IndexedDB queue status across shifts"
+              />
+              {outboxStats.length === 0 ? (
+                <div className="h-[150px] flex items-center justify-center text-xs text-slate-500 bg-slate-50 rounded-xl border border-dashed">
+                  All devices synced — no queued records.
+                </div>
+              ) : (
+                <SafeChartContainer height={150}>
+                  <PieChart>
+                    <Pie
+                      data={outboxStats}
+                      dataKey="value"
+                      nameKey="name"
+                      cx="50%"
+                      cy="50%"
+                      innerRadius={36}
+                      outerRadius={56}
+                      paddingAngle={3}
+                      strokeWidth={0}
+                    >
+                      {outboxStats.map((entry, idx) => (
+                        <Cell key={idx} fill={entry.color} />
+                      ))}
+                    </Pie>
+                    <Tooltip content={<ChartTooltip unit=" items" />} />
+                  </PieChart>
+                </SafeChartContainer>
+              )}
+              <div className="flex flex-wrap justify-center gap-3 text-[11px] text-slate-600">
+                {outboxStats.map((d) => (
+                  <span key={d.name} className="inline-flex items-center gap-1.5 font-medium">
+                    <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: d.color }} />
+                    {d.name}: <strong className="tabular-nums text-slate-900">{d.value}</strong>
+                  </span>
+                ))}
+              </div>
+            </Card>
+
+            <Card className="lg:col-span-7 space-y-2.5">
+              <SectionHeader
+                icon={<Wifi className="w-4 h-4 text-emerald-700" />}
+                title="Help Desk Sync Latency & Load"
+                subtitle="Pending queue count per Help Point"
+                action={<SimulatedBadge label="P2 LAN Hub" />}
+              />
+              <SafeChartContainer height={165}>
+                <BarChart
+                  data={helpdesks.map((hd) => ({
+                    code: hd.code,
+                    queued: pendingOutbox.filter((o) => o.helpdesk_id === hd.id).length,
+                    capacity: hd.capacity_score || 10,
+                  }))}
+                  margin={{ top: 6, right: 8, left: -20, bottom: 0 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                  <XAxis dataKey="code" tick={{ fontSize: 11, fill: '#475569' }} axisLine={false} tickLine={false} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#475569' }} axisLine={false} tickLine={false} />
+                  <Tooltip content={<ChartTooltip />} />
+                  <Bar dataKey="capacity" name="Desk Capacity" fill="#cbd5e1" radius={[5, 5, 0, 0]} barSize={16} />
+                  <Bar dataKey="queued" name="Pending Sync" fill={CHART_COLORS.saffron} radius={[5, 5, 0, 0]} barSize={16} />
+                </BarChart>
+              </SafeChartContainer>
+            </Card>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">

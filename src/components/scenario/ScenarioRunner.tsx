@@ -34,9 +34,9 @@ export function ScenarioRunnerModal({
       <div className="bg-white rounded-3xl max-w-2xl w-full shadow-2xl border border-orange-200 overflow-hidden">
         <div className="bg-teal-900 text-white px-5 py-4 flex items-center justify-between">
           <div>
-            <h2 className="font-extrabold text-base sm:text-lg">SANGAM End-to-End Scenario Runner</h2>
+            <h2 className="font-extrabold text-base sm:text-lg">SANGAMA Sample Demo Steps</h2>
             <p className="text-xs text-teal-100">
-              Live execution: Registration → Offline Missing & Found → Sync → Match → OTP Dual Approval → Receipt PDF
+              Register Family → Save Offline → Find Person → Match → Check Code → Print Slip
             </p>
           </div>
           <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-teal-800 cursor-pointer" aria-label="Close">

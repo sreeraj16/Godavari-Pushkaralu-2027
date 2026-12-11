@@ -294,7 +294,7 @@ export function createIntelAlert(db, input, actorName = 'Control Room', helpers 
     event_id: input.event_id || '11111111-1111-1111-1111-111111112027',
     type: input.type || 'operational_alert',
     severity: critical ? 'critical' : input.severity || 'warning',
-    title_i18n: input.title_i18n || { en: input.title || 'SANGAM Alert', te: input.title || 'సంగం హెచ్చరిక', hi: input.title || 'संगम अलर्ट' },
+    title_i18n: input.title_i18n || { en: input.title || 'SANGAMA Alert', te: input.title || 'సంగమ హెచ్చరిక', hi: input.title || 'संगमा अलर्ट' },
     body_i18n: input.body_i18n || { en: input.body || '', te: input.body || '', hi: input.body || '' },
     target_geom: input.target_geom,
     target_roles: Array.isArray(input.target_roles) && input.target_roles.length > 0 ? input.target_roles : ['control_room', 'police'],

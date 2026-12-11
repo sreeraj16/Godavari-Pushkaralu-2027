@@ -34,7 +34,7 @@ export function FacilityFinder({
   initialType?: FacilityType | 'all';
   assistantLang?: AssistantLanguageCode;
 }) {
-  const { poles, language, activePoleCode, setActivePoleCode, isOffline, addToast } = useSangam();
+  const { poles, helpdesks, language, activePoleCode, setActivePoleCode, isOffline, addToast } = useSangam();
   const displayLang = assistantLang || language || 'en';
 
   const [selectedType, setSelectedType] = useState<FacilityType | 'all'>(initialType);
@@ -163,12 +163,17 @@ export function FacilityFinder({
               Deterministic verified locations, open/crowded status, timings, and walking distance.
             </p>
           </div>
-          {activePole && (
-            <span className="px-3 py-1.5 rounded-xl bg-orange-100 text-orange-950 border border-orange-300 text-xs font-bold flex items-center gap-1.5">
-              <QrCode className="w-4 h-4 text-orange-700" />
-              You are at {activePole.pole_code} ({activePole.label})
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="px-2.5 py-1 rounded-xl bg-emerald-50 text-emerald-900 border border-emerald-300 text-[11px] font-bold">
+              {isOffline ? 'Offline Directory Active' : 'PWA Offline Cached'}
             </span>
-          )}
+            {activePole && (
+              <span className="px-3 py-1.5 rounded-xl bg-orange-100 text-orange-950 border border-orange-300 text-xs font-bold flex items-center gap-1.5">
+                <QrCode className="w-4 h-4 text-orange-700" />
+                You are at {activePole.pole_code} ({activePole.label})
+              </span>
+            )}
+          </div>
         </div>
 
         {/* Location Controls */}
@@ -244,8 +249,25 @@ export function FacilityFinder({
       </Card>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <Card className="lg:col-span-6 p-2">
+        <Card className="lg:col-span-6 p-2 space-y-2">
           <div ref={mapContainerRef} className="w-full h-[360px] rounded-2xl border border-orange-200 overflow-hidden" />
+          {helpdesks.length > 0 && (
+            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+              <div className="text-[11px] font-bold uppercase tracking-wide text-slate-700 mb-1.5">
+                Offline Help Point Directory ({helpdesks.length} Booths Cached)
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px]">
+                {helpdesks.slice(0, 6).map((hd) => (
+                  <div key={hd.id} className="px-2 py-1.5 rounded-lg bg-white border border-slate-200 flex items-center justify-between gap-1">
+                    <span className="font-semibold text-slate-900 truncate">{hd.code} • {hd.sector}</span>
+                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${hd.is_online ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'}`}>
+                      {hd.is_online ? 'OPEN' : 'OFFLINE'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </Card>
 
         <Card className="lg:col-span-6 space-y-2.5 max-h-[385px] overflow-y-auto">

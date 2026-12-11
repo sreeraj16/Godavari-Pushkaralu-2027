@@ -19,6 +19,28 @@
     line-height: 1.55;
     background-color: var(--sangam-bg);
     color: #0f172a;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Subtle, clean scrollbars for operational queues */
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  *::-webkit-scrollbar-thumb {
+    background: #cbd5e1;
+    border-radius: 9999px;
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background: #94a3b8;
   }
 
   html[lang="te"] body,
@@ -38,7 +60,28 @@
 
 .high-contrast {
   --sangam-bg: #ffffff;
-  filter: contrast(1.12);
+  color: #020617;
+  filter: contrast(1.18);
+}
+
+.high-contrast .bg-white,
+.high-contrast .bg-slate-50,
+.high-contrast .bg-slate-50\/90 {
+  background-color: #ffffff !important;
+  border-color: #0f172a !important;
+  border-width: 2px !important;
+}
+
+.high-contrast .text-slate-500,
+.high-contrast .text-slate-600 {
+  color: #0f172a !important;
+  font-weight: 600;
+}
+
+.high-contrast button,
+.high-contrast a[href^="tel:"] {
+  min-height: 48px;
+  min-width: 48px;
 }
 
 .large-touch {

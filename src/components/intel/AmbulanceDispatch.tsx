@@ -1,7 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Activity, Navigation, ShieldCheck, Siren, Truck } from 'lucide-react';
+import { Bar, BarChart, CartesianGrid, Cell, Tooltip, XAxis, YAxis } from 'recharts';
 import { useSangam } from '@/context/SangamContext';
 import { Button, Card, Select } from '@/components/ui/Primitives';
+import { CHART_COLORS, ChartTooltip, SafeChartContainer } from '@/components/ui/Charts';
 import { SourceBadge } from '@/components/intel/UnifiedEventMap';
 import {
   dispatchAmbulanceHumanApproved,
@@ -31,6 +33,16 @@ export function AmbulanceDispatch({
 
   const canApprove = Boolean(
     user && ['medical_team', 'control_room', 'police', 'admin', 'event_admin'].includes(user.role)
+  );
+
+  const etaChartData = useMemo(
+    () =>
+      recs.map((r, idx) => ({
+        unit: r.ambulance.callsign,
+        etaMin: Math.max(1, Math.round(r.eta_seconds / 60)),
+        color: idx === 0 ? CHART_COLORS.emerald : CHART_COLORS.sky,
+      })),
+    [recs]
   );
 
   useEffect(() => {
@@ -120,6 +132,25 @@ export function AmbulanceDispatch({
             />
             Human Dispatch Approval: I confirm this ambulance dispatch recommendation (logged in audit_logs).
           </label>
+
+          {etaChartData.length > 0 && (
+            <div className="p-3 rounded-xl bg-slate-50/80 border border-slate-200/80 space-y-1.5">
+              <div className="text-[11px] font-bold text-slate-700">Estimated Response Time Comparison (Minutes)</div>
+              <SafeChartContainer height={120}>
+                <BarChart data={etaChartData} margin={{ top: 4, right: 8, left: -24, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                  <XAxis dataKey="unit" tick={{ fontSize: 10, fill: '#475569' }} axisLine={false} tickLine={false} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 10, fill: '#475569' }} axisLine={false} tickLine={false} />
+                  <Tooltip content={<ChartTooltip unit=" min" />} />
+                  <Bar dataKey="etaMin" name="ETA" radius={[5, 5, 0, 0]} barSize={24}>
+                    {etaChartData.map((entry, idx) => (
+                      <Cell key={idx} fill={entry.color} />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </SafeChartContainer>
+            </div>
+          )}
 
           <div className="space-y-2.5 max-h-80 overflow-y-auto">
             {recs.length === 0 ? (

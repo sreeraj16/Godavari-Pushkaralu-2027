@@ -1,0 +1,78 @@
+{
+  "common": {
+    "appName": "ಸಂಗಮ (SANGAMA)",
+    "loading": "ಲೋಡ್ ಆಗುತ್ತಿದೆ...",
+    "save": "ಉಳಿಸಿ",
+    "cancel": "ರದ್ದುಮಾಡಿ",
+    "confirm": "ದೃಢೀಕರಿಸಿ",
+    "yes": "ಹೌದು",
+    "no": "ಇಲ್ಲ",
+    "offlineNotice": "ಇಂಟರ್ನೆಟ್ ಇಲ್ಲ. ನಿಮ್ಮ ಮಾಹಿತಿಯನ್ನು ಈ ಸಾಧನದಲ್ಲಿ ಸುರಕ್ಷಿತವಾಗಿ ಉಳಿಸಲಾಗಿದೆ.",
+    "memberCount_one": "{{count}} ಕುಟುಂಬ ಸದಸ್ಯ",
+    "memberCount_other": "{{count}} ಕುಟುಂಬ ಸದಸ್ಯರು"
+  },
+  "registration": {
+    "title": "ಕುಟುಂಬ ಸುರಕ್ಷತಾ ನೋಂದಣಿ",
+    "submitButton": "ಕುಟುಂಬ ನೋಂದಾಯಿಸಿ QR ಪಡೆಯಿರಿ",
+    "consentPrompt": "ಕಳೆದುಹೋದವರನ್ನು ಹುಡುಕಲು ಮಾತ್ರ {{expiryDate}} ರವರೆಗೆ ಈ ವಿವರಗಳನ್ನು ಉಳಿಸಲು ನಾನು ಒಪ್ಪುತ್ತೇನೆ.",
+    "addMember": "ಸದಸ್ಯರನ್ನು ಸೇರಿಸಿ",
+    "removeMember": "ತೆಗೆದುಹಾಕಿ"
+  },
+  "familyQr": {
+    "regSuccess": "ಕುಟುಂಬ ನೋಂದಣಿ ಯಶಸ್ವಿಯಾಗಿದೆ",
+    "qrReady": "ನಿಮ್ಮ ಕುಟುಂಬ ಕಾರ್ಡ್ ಸಿದ್ಧವಾಗಿದೆ",
+    "downloadPng": "PNG ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ",
+    "downloadPdf": "ಪಾಸ್ PDF ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ",
+    "print": "ಪ್ರಿಂಟ್ ಮಾಡಿ",
+    "saveDevice": "ಫೋನ್‌ನಲ್ಲಿ ಉಳಿಸಿ",
+    "recoverTitle": "ಕಳೆದುಹೋದ QR ಮರುಪಡೆಯಿರಿ",
+    "scanHistoryTitle": "QR ಸ್ಕ್ಯಾನ್ ಇತಿಹಾಸ"
+  },
+  "missing": {
+    "reportedNotice": "ಕುಟುಂಬದ ಸದಸ್ಯರೊಬ್ಬರು ಕಾಣೆಯಾಗಿದ್ದಾರೆಂದು ವರದಿಯಾಗಿದೆ",
+    "reportButton": "ಕಾಣೆಯಾದ ವರದಿ ಸಲ್ಲಿಸಿ",
+    "stayCalmGuidance": "ಶಾಂತವಾಗಿ ಸಮೀಪದ ಸಹಾಯ ಕೇಂದ್ರದ ಬಳಿ ಇರಿ. ಸ್ವಯಂಸೇವಕರು ಹುಡುಕುತ್ತಿದ್ದಾರೆ."
+  },
+  "reunification": {
+    "followupQuestion": "ನಿಮ್ಮ ಕುಟುಂಬದ ಸದಸ್ಯರೊಂದಿಗೆ ನೀವು ಮತ್ತೆ ಸೇರಿದ್ದೀರಾ?",
+    "stillInvestigating": "ನಿಮ್ಮ ಪ್ರಕರಣದ ತನಿಖೆ ಇನ್ನೂ ನಡೆಯುತ್ತಿದೆ",
+    "resolvedSuccess": "ನಿಮ್ಮ ಪ್ರಕರಣವು ಯಶಸ್ವಿಯಾಗಿ ಇತ್ಯರ್ಥವಾಗಿದೆ",
+    "yesButton": "ಹೌದು, ನಾವು ಸೇರಿದ್ದೇವೆ",
+    "noButton": "ಇಲ್ಲ, ಇನ್ನೂ ಇಲ್ಲ",
+    "verifyQrTitle": "ಮರುಸೇರ್ಪಡೆ ದೃಢೀಕರಿಸಲು ಎರಡು QR ಸ್ಕ್ಯಾನ್ ಮಾಡಿ"
+  },
+  "crowd": {
+    "heavyCrowdMovement": "ಈ ಪ್ರದೇಶದಲ್ಲಿ ಭಾರೀ ಜನಸಂದಣಿ ಇದೆ",
+    "consentToggle": "ಘಾಟ್ ಸುರಕ್ಷತೆಗಾಗಿ ಅನಾಮಧೇಯ ಸ್ಥಳ ಹಂಚಿಕೊಳ್ಳಿ",
+    "sharingOn": "ಹಂಚಿಕೆ ಚಾಲನೆಯಲ್ಲಿದೆ",
+    "withdrawButton": "ಹಂಚಿಕೆ ನಿಲ್ಲಿಸಿ",
+    "suppressedNotice": "ಗೌಪ್ಯತೆಗಾಗಿ K={{k}} ಕ್ಕಿಂತ ಕಡಿಮೆ ಸಾಧನಗಳನ್ನು ಮರೆಮಾಡಲಾಗಿದೆ"
+  },
+  "emergency": {
+    "nearbyEmergency": "ಸಮೀಪದಲ್ಲಿ ತುರ್ತು ಪರಿಸ್ಥಿತಿ ವರದಿಯಾಗಿದೆ",
+    "callHelpline": "ತಕ್ಷಣ 112 ಅಥವಾ 108 ಗೆ ಕರೆ ಮಾಡಿ"
+  },
+  "ambulance": {
+    "dispatchTitle": "ಆಂಬ್ಯುಲೆನ್ಸ್ ಸಮನ್ವಯ",
+    "approveDispatch": "ಆಂಬ್ಯುಲೆನ್ಸ್ ಕಳುಹಿಸಲು ಅನುಮೋದಿಸಿ"
+  },
+  "traffic": {
+    "statusTitle": "ರಸ್ತೆ ಮತ್ತು ಸಂಚಾರ ಮಾಹಿತಿ",
+    "diversionNotice": "ದಯವಿಟ್ಟು ಸಂಚಾರ ಪೊಲೀಸರ ಮಾರ್ಗ ಬದಲಾವಣೆ ಸೂಚನೆಗಳನ್ನು ಪಾಲಿಸಿ"
+  },
+  "helpdesk": {
+    "moveToHelpdesk": "ದಯವಿಟ್ಟು ನಿಗದಿತ ಸಹಾಯ ಕೇಂದ್ರದ ಕಡೆಗೆ ಸಾಗಿರಿ",
+    "scanButton": "ಕುಟುಂಬ ಅಥವಾ ಸದಸ್ಯರ QR ಸ್ಕ್ಯಾನ್ ಮಾಡಿ"
+  },
+  "dashboard": {
+    "controlRoomTitle": "ನಿಯಂತ್ರಣ ಕೊಠಡಿ",
+    "auditTitle": "ಮರುಸೇರ್ಪಡೆ ಆಡಿಟ್ ವಿವರ"
+  },
+  "settings": {
+    "languageLabel": "ಭಾಷೆ ಆಯ್ಕೆಮಾಡಿ",
+    "largeText": "ದೊಡ್ಡ ಅಕ್ಷರ",
+    "highContrast": "ಹೆಚ್ಚಿನ ಕಾಂಟ್ರಾಸ್ಟ್",
+    "voiceReadAloud": "ಜೋರಾಗಿ ಓದಿ",
+    "voiceUnavailable": "ಈ ಭಾಷೆಗೆ ಧ್ವನಿ ಲಭ್ಯವಿಲ್ಲ; ಪಠ್ಯ ಮಾರ್ಗದರ್ಶನವನ್ನು ತೋರಿಸಲಾಗಿದೆ."
+  }
+}

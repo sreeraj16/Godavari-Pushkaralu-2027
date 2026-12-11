@@ -4,10 +4,12 @@ import {
   AlertTriangle,
   Car,
   CheckCircle2,
+  ClipboardPlus,
   Clock,
   Droplets,
   ExternalLink,
   HeartHandshake,
+  HeartPulse,
   HelpCircle,
   Hospital,
   MapPin,
@@ -17,15 +19,18 @@ import {
   QrCode,
   Radio,
   Send,
+  ShieldAlert,
   ShieldCheck,
   ThumbsDown,
   ThumbsUp,
   UserCheck,
   Volume2,
+  VolumeX,
   WifiOff,
 } from 'lucide-react';
 import { useSangam } from '@/context/SangamContext';
 import { Button, Card, Input, Select } from '@/components/ui/Primitives';
+import { EmergencySosBar } from '@/components/ui/EmergencySosBar';
 import {
   detectBrowserVoiceSupport,
   getBcp47ForLanguage,
@@ -38,8 +43,18 @@ import {
   sendAssistantQuery,
   submitHelpdeskConsentDraft,
 } from '@/lib/assistant/client';
+import {
+  detectVoiceQuickAction,
+  getVoiceCopy,
+  speakCalmly,
+  stopSpeaking,
+  type VoiceEmergencyActionId,
+  type VoiceEmergencyBannerState,
+} from '@/lib/assistant/voiceActions';
 import { ChannelSimulators } from '@/components/assistant/ChannelSimulators';
+import { VoiceRegistrationWizard } from '@/components/assistant/VoiceRegistrationWizard';
 import type { PortalTab } from '@/components/layout/AppShell';
+import type { VoiceFamilyDraft } from '@/portals/RegistrationPortal';
 import type { AssistantLanguageCode, AssistantMessage, AssistantQueryResponse } from '@/types/assistant';
 
 const QUICK_PROMPTS: Record<string, Record<AssistantLanguageCode, string>> = {
@@ -120,9 +135,11 @@ const QUICK_PROMPTS: Record<string, Record<AssistantLanguageCode, string>> = {
 export function AssistantPanel({
   onNavigate,
   initialFocusHuman = false,
+  onVoiceRegisterPrefill,
 }: {
   onNavigate: (tab: PortalTab) => void;
   initialFocusHuman?: boolean;
+  onVoiceRegisterPrefill?: (draft: VoiceFamilyDraft) => void;
 }) {
   const { t } = useTranslation();
   const {
@@ -150,20 +167,23 @@ export function AssistantPanel({
   const [consentSubmittedByMsg, setConsentSubmittedByMsg] = useState<Record<string, boolean>>({});
   const [feedbackSent, setFeedbackSent] = useState<Record<string, boolean>>({});
   const [showSimulators, setShowSimulators] = useState(false);
+  const [voiceOnboardOpen, setVoiceOnboardOpen] = useState(false);
+  const [activeEmergencyCall, setActiveEmergencyCall] = useState<VoiceEmergencyBannerState | null>(null);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const recognitionRef = useRef<any>(null);
 
   const voiceSupport = useMemo(() => detectBrowserVoiceSupport(assistantLang), [assistantLang]);
+  const voiceCopy = useMemo(() => getVoiceCopy(assistantLang), [assistantLang]);
   const activePole = useMemo(
     () => poles.find((p) => p.pole_code === activePoleCode),
     [poles, activePoleCode]
   );
 
-  // Keep UI language aligned for the 5 supported i18next locales
+  // Keep UI language aligned for supported i18next locales
   const selectLanguage = (code: AssistantLanguageCode) => {
     setAssistantLang(code);
-    if (['te', 'hi', 'or', 'ta', 'en'].includes(code)) {
+    if (['te', 'hi', 'or', 'ta', 'kn', 'en'].includes(code)) {
       setLanguage(code);
     }
   };
@@ -171,20 +191,87 @@ export function AssistantPanel({
   // Speak short calm reply
   const speakAnswer = useCallback(
     (text: string, langCode: AssistantLanguageCode, slow = slowVoice) => {
-      if (typeof window === 'undefined' || !('speechSynthesis' in window) || langCode === 'or') return;
-      window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(text);
-      utter.lang = getBcp47ForLanguage(langCode);
-      utter.rate = slow ? 0.8 : 1.0;
-      window.speechSynthesis.speak(utter);
+      speakCalmly(text, langCode, slow);
     },
     [slowVoice]
+  );
+
+  const openEmergencyActionBanner = useCallback(
+    (actionId: VoiceEmergencyActionId, shouldSpeak = true) => {
+      const stateMap: Record<VoiceEmergencyActionId, VoiceEmergencyBannerState> = {
+        call_police: {
+          actionId: 'call_police',
+          phone: '100',
+          title: voiceCopy.policeTitle,
+          subtitle: voiceCopy.policeSub,
+          spokenMessage: voiceCopy.policeSpeak,
+        },
+        call_ambulance: {
+          actionId: 'call_ambulance',
+          phone: '108',
+          title: voiceCopy.ambulanceTitle,
+          subtitle: voiceCopy.ambulanceSub,
+          spokenMessage: voiceCopy.ambulanceSpeak,
+        },
+        call_child_help: {
+          actionId: 'call_child_help',
+          phone: '1098',
+          title: voiceCopy.childHelpTitle,
+          subtitle: voiceCopy.childHelpSub,
+          spokenMessage: voiceCopy.childHelpSpeak,
+        },
+      };
+      const banner = stateMap[actionId];
+      setActiveEmergencyCall(banner);
+      if (shouldSpeak) {
+        speakCalmly(banner.spokenMessage, assistantLang, slowVoice);
+      }
+      return banner;
+    },
+    [voiceCopy, assistantLang, slowVoice]
   );
 
   const handleAsk = useCallback(
     async (queryText: string, modality: 'text' | 'voice' = 'text') => {
       const trimmed = queryText.trim();
       if (!trimmed) return;
+
+      const quickAction = detectVoiceQuickAction(trimmed);
+      if (quickAction === 'register_family') {
+        setVoiceOnboardOpen(true);
+        setInput('');
+        if (voiceSupport.ttsSupported) {
+          speakAnswer(voiceCopy.registerSpeak, assistantLang);
+        }
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `local-u-${Date.now()}`,
+            conversation_id: conversationId || 'pending',
+            role: 'user',
+            modality,
+            content_redacted: trimmed,
+            detected_language: assistantLang,
+            created_at: new Date().toISOString(),
+          },
+          {
+            id: `local-reg-${Date.now() + 1}`,
+            conversation_id: conversationId || 'pending',
+            role: 'assistant',
+            modality,
+            content_redacted: voiceCopy.registerSpeak,
+            detected_language: assistantLang,
+            created_at: new Date().toISOString(),
+          },
+        ]);
+        return;
+      }
+
+      if (quickAction === 'call_police' || quickAction === 'call_ambulance' || quickAction === 'call_child_help') {
+        openEmergencyActionBanner(quickAction, true);
+      } else {
+        setActiveEmergencyCall(null);
+      }
 
       const tempUserMsg: AssistantMessage = {
         id: `local-u-${Date.now()}`,
@@ -221,8 +308,8 @@ export function AssistantPanel({
         }
         setMessages((prev) => [...prev, res.message]);
 
-        // Auto-speak if user asked by voice and TTS is supported
-        if (modality === 'voice' && voiceSupport.ttsSupported) {
+        // Auto-speak if user asked by voice and TTS is supported (unless already speaking dedicated call banner)
+        if (modality === 'voice' && voiceSupport.ttsSupported && !quickAction) {
           speakAnswer(res.voice_summary || res.message.content_redacted, res.detected_language || assistantLang);
         }
       } catch (err) {
@@ -231,7 +318,18 @@ export function AssistantPanel({
         setLoading(false);
       }
     },
-    [conversationId, assistantLang, activePoleCode, activePole, isOffline, voiceSupport.ttsSupported, speakAnswer, addToast]
+    [
+      conversationId,
+      assistantLang,
+      activePoleCode,
+      activePole,
+      isOffline,
+      voiceSupport.ttsSupported,
+      voiceCopy.registerSpeak,
+      speakAnswer,
+      openEmergencyActionBanner,
+      addToast,
+    ]
   );
 
   useEffect(() => {
@@ -346,7 +444,7 @@ export function AssistantPanel({
           <div>
             <div className="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-white/10 border border-orange-400/40 text-[11px] font-bold text-orange-200 mb-1">
               <Radio className="w-3.5 h-3.5 text-orange-400" />
-              SANGAM MULTILINGUAL VOICE ASSISTANT
+              SANGAMA VOICE & TEXT HELPER
               {isOffline && (
                 <span className="ml-1 px-2 py-0.5 rounded-full bg-amber-400 text-slate-950 font-extrabold">
                   {t('assistant.offlineBadge')} ({offlineFaqs.length})
@@ -441,7 +539,7 @@ export function AssistantPanel({
             aria-label="Ghat Pole QR Location"
             value={activePoleCode}
             onChange={(e) => setActivePoleCode(e.target.value)}
-            className="w-full sm:w-64 min-h-[44px] text-xs bg-teal-950 text-white border-teal-600"
+            className="w-full sm:w-64 min-w-0 min-h-[44px] text-xs !bg-white !text-slate-900 border-orange-300 font-semibold"
           >
             <option value="">Pushkar Ghat (Default)</option>
             {poles.map((p) => (
@@ -453,6 +551,8 @@ export function AssistantPanel({
         </div>
       </Card>
 
+      <EmergencySosBar onFindHelp={() => onNavigate('facilities')} />
+
       {/* Voice Fallback Notice (e.g. Odia or unsupported browsers) */}
       {voiceSupport.reason && (
         <div
@@ -462,6 +562,172 @@ export function AssistantPanel({
           <HelpCircle className="w-4 h-4 text-amber-700 shrink-0" />
           <span>{voiceSupport.reason}</span>
         </div>
+      )}
+
+      {/* Easy Voice & 1-Tap Action Cards (Call Police, Call Ambulance, Child Help, Voice Registration) */}
+      <Card className="border-2 border-orange-200 bg-gradient-to-br from-orange-50/70 via-white to-teal-50/50 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="font-heading font-extrabold text-base sm:text-lg text-slate-950">
+              {voiceCopy.quickActionsTitle}
+            </h2>
+            <p className="text-xs text-slate-700">{voiceCopy.quickActionsSubtitle}</p>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {voiceSupport.ttsSupported && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => speakAnswer(voiceCopy.allOptionsSpoken, assistantLang)}
+              >
+                <Volume2 className="w-4 h-4 text-teal-700" />
+                {voiceCopy.hearAllOptions}
+              </Button>
+            )}
+            <Button type="button" size="sm" variant="ghost" onClick={stopSpeaking}>
+              <VolumeX className="w-4 h-4" />
+              {voiceCopy.stopVoice}
+            </Button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+          <button
+            type="button"
+            onClick={() => handleAsk(voiceCopy.policeQuery, 'voice')}
+            className="min-h-[76px] p-3.5 rounded-2xl bg-red-600 hover:bg-red-700 text-white text-left flex items-center gap-3 shadow-md cursor-pointer transition"
+          >
+            <div className="w-11 h-11 rounded-xl bg-white/20 flex items-center justify-center shrink-0">
+              <ShieldAlert className="w-6 h-6" />
+            </div>
+            <div className="min-w-0">
+              <div className="font-extrabold text-sm sm:text-base">{voiceCopy.policeTitle}</div>
+              <div className="text-xs text-red-100">{voiceCopy.policeSub}</div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleAsk(voiceCopy.ambulanceQuery, 'voice')}
+            className="min-h-[76px] p-3.5 rounded-2xl bg-orange-600 hover:bg-orange-700 text-white text-left flex items-center gap-3 shadow-md cursor-pointer transition"
+          >
+            <div className="w-11 h-11 rounded-xl bg-white/20 flex items-center justify-center shrink-0">
+              <HeartPulse className="w-6 h-6" />
+            </div>
+            <div className="min-w-0">
+              <div className="font-extrabold text-sm sm:text-base">{voiceCopy.ambulanceTitle}</div>
+              <div className="text-xs text-orange-100">{voiceCopy.ambulanceSub}</div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openEmergencyActionBanner('call_child_help', true)}
+            className="min-h-[76px] p-3.5 rounded-2xl bg-teal-800 hover:bg-teal-900 text-white text-left flex items-center gap-3 shadow-md cursor-pointer transition"
+          >
+            <div className="w-11 h-11 rounded-xl bg-white/20 flex items-center justify-center shrink-0">
+              <PhoneCall className="w-6 h-6" />
+            </div>
+            <div className="min-w-0">
+              <div className="font-extrabold text-sm sm:text-base">{voiceCopy.childHelpTitle}</div>
+              <div className="text-xs text-teal-100">{voiceCopy.childHelpSub}</div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (onVoiceRegisterPrefill) {
+                setVoiceOnboardOpen(true);
+                speakAnswer(voiceCopy.registerSpeak, assistantLang);
+              } else {
+                onNavigate('register');
+              }
+            }}
+            className="min-h-[76px] p-3.5 rounded-2xl bg-emerald-700 hover:bg-emerald-800 text-white text-left flex items-center gap-3 shadow-md cursor-pointer transition"
+          >
+            <div className="w-11 h-11 rounded-xl bg-white/20 flex items-center justify-center shrink-0">
+              <ClipboardPlus className="w-6 h-6" />
+            </div>
+            <div className="min-w-0">
+              <div className="font-extrabold text-sm sm:text-base">{voiceCopy.registerTitle}</div>
+              <div className="text-xs text-emerald-100">{voiceCopy.registerSub}</div>
+            </div>
+          </button>
+        </div>
+
+        {/* Active 1-Tap Call Confirmation Card when Police / Ambulance / Child Help triggered */}
+        {activeEmergencyCall && (
+          <div className="rounded-2xl border-2 border-red-500 bg-red-50 p-4 space-y-3 shadow-md">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <div className="text-base font-extrabold text-red-950">{activeEmergencyCall.title}</div>
+                <p className="text-xs sm:text-sm text-red-900 mt-0.5">{activeEmergencyCall.spokenMessage}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveEmergencyCall(null)}
+                className="text-xs font-bold text-red-700 hover:underline cursor-pointer"
+              >
+                {voiceCopy.close}
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <a
+                href={`tel:${activeEmergencyCall.phone}`}
+                className="flex-1 min-w-[220px] min-h-[56px] px-5 py-3 rounded-2xl bg-red-600 hover:bg-red-700 text-white font-extrabold text-base flex items-center justify-center gap-2 shadow-lg"
+              >
+                <PhoneCall className="w-5 h-5" />
+                {voiceCopy.tapToCallNow}: {activeEmergencyCall.phone}
+              </a>
+              {voiceSupport.ttsSupported && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => speakAnswer(activeEmergencyCall.spokenMessage, assistantLang)}
+                >
+                  <Volume2 className="w-4 h-4" />
+                  {t('assistant.replay')}
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+      </Card>
+
+      {/* Voice-First Guided Family Onboarding (Step-by-Step + 30s Auto-Fill to Registration Desk) */}
+      {onVoiceRegisterPrefill && (
+        <Card className="border-2 border-teal-300 bg-teal-50/40 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-heading font-bold text-sm sm:text-base text-teal-950 flex items-center gap-2">
+                <Mic className="w-4 h-4 text-orange-600" />
+                Voice-First Guided Family Registration (30s)
+              </h2>
+              <p className="text-xs text-slate-700">
+                Elderly or non-reading pilgrims can speak names &amp; ages step by step in any language to auto-fill the Registration Desk form.
+              </p>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant={voiceOnboardOpen ? 'secondary' : 'outline'}
+              onClick={() => setVoiceOnboardOpen((v) => !v)}
+            >
+              {voiceOnboardOpen ? 'Hide Voice Onboarding' : 'Start 30s Voice Onboarding'}
+            </Button>
+          </div>
+
+          {voiceOnboardOpen && (
+            <VoiceRegistrationWizard
+              lang={assistantLang}
+              slowVoice={slowVoice}
+              onApplyDraft={(draft) => onVoiceRegisterPrefill(draft)}
+              submitLabel="Auto-Fill Registration Desk"
+            />
+          )}
+        </Card>
       )}
 
       {/* Big Mic CTA + Text Input */}
@@ -487,7 +753,7 @@ export function AssistantPanel({
               e.preventDefault();
               handleAsk(input, 'text');
             }}
-            className="flex-1 flex gap-2"
+            className="flex-1 min-w-0 flex gap-2"
           >
             <Input
               value={input}
@@ -501,6 +767,8 @@ export function AssistantPanel({
             </Button>
           </form>
         </div>
+
+        <div className="text-xs font-semibold text-slate-600">{voiceCopy.voiceExamples}</div>
 
         {/* Icon Quick-Questions (>= 48px touch targets) */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -554,7 +822,7 @@ export function AssistantPanel({
 
         {messages.length === 0 ? (
           <div className="py-8 text-center text-sm text-slate-500">
-            Tap the microphone, type a question, or tap any icon card above to ask SANGAM.
+            Tap the mic button, type your question, or tap any picture below to ask SANGAMA.
           </div>
         ) : (
           <div className="space-y-3">
@@ -576,10 +844,10 @@ export function AssistantPanel({
                     {m.role === 'user'
                       ? 'Pilgrim'
                       : m.role === 'human'
-                      ? 'SANGAM Helpdesk Volunteer'
+                      ? 'SANGAMA Help Desk'
                       : m.role === 'system'
-                      ? 'SANGAM Notice'
-                      : 'SANGAM Assistant'}
+                      ? 'SANGAMA Notice'
+                      : 'SANGAMA Helper'}
                     {m.detected_language ? ` • ${m.detected_language.toUpperCase()}` : ''}
                   </span>
                   <div className="flex items-center gap-1.5">

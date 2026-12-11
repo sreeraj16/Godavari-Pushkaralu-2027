@@ -1,9 +1,11 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import '@/i18n';
 import { AssistantPanel } from '@/components/assistant/AssistantPanel';
 import { ChannelSimulators } from '@/components/assistant/ChannelSimulators';
+import { VoiceRegistrationWizard } from '@/components/assistant/VoiceRegistrationWizard';
+import { detectVoiceQuickAction, extractSpokenPhoneDigits } from '@/lib/assistant/voiceActions';
 import { LandingPortal } from '@/portals/LandingPortal';
 import { IncidentManager } from '@/components/intel/IncidentManager';
 import { AlertCenter } from '@/components/intel/AlertCenter';
@@ -70,11 +72,31 @@ describe('SANGAM Assistant UI Component Rendering', () => {
     expect(screen.getByText('தமிழ்')).toBeInTheDocument();
     expect(screen.getByText('English')).toBeInTheDocument();
     expect(screen.getAllByText(/POLE-12/).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText(/Talk to SANGAM/i)).toBeInTheDocument();
+    expect(screen.getByText(/Talk to SANGAMA/i)).toBeInTheDocument();
     expect(screen.getAllByText(/Talk to a Person/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/Drinking Water/i)).toBeInTheDocument();
     expect(screen.getByText(/Medical Camp/i)).toBeInTheDocument();
     expect(screen.getByText(/Ghat Timings/i)).toBeInTheDocument();
+    expect(screen.getByText(/Call Police \(100\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Call Ambulance \(108\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Child Help \(1098\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Voice Registration/i)).toBeInTheDocument();
+  });
+
+  it('recognizes voice quick commands (police, ambulance, registration) and runs step-by-step registration wizard', () => {
+    expect(detectVoiceQuickAction('Please call police now')).toBe('call_police');
+    expect(detectVoiceQuickAction('అంబులెన్స్ కావాలి')).toBe('call_ambulance');
+    expect(detectVoiceQuickAction('Register my family')).toBe('register_family');
+    expect(extractSpokenPhoneDigits('eight six eight eight six six two three two zero')).toBe('8688662320');
+
+    const onApply = vi.fn();
+    render(<VoiceRegistrationWizard lang="en" onApplyDraft={onApply} />);
+    fireEvent.click(screen.getByText(/Try Sample/i));
+    fireEvent.click(screen.getByText(/Fill Registration Form/i));
+    expect(onApply).toHaveBeenCalledTimes(1);
+    const draft = onApply.mock.calls[0][0];
+    expect(draft.leaderName).toBe('Ramulu');
+    expect(draft.members.length).toBe(3);
   });
 
   it('renders clearly labelled WhatsApp and Phone Call Simulators', () => {

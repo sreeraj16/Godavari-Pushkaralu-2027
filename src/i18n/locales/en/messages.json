@@ -1,0 +1,78 @@
+{
+  "common": {
+    "appName": "SANGAMA",
+    "loading": "Loading...",
+    "save": "Save",
+    "cancel": "Cancel",
+    "confirm": "Confirm",
+    "yes": "Yes",
+    "no": "No",
+    "offlineNotice": "No internet. Your details are saved safely on this phone.",
+    "memberCount_one": "{{count}} family member",
+    "memberCount_other": "{{count}} family members"
+  },
+  "registration": {
+    "title": "Family Safety Registration",
+    "submitButton": "Register Family & Issue QR",
+    "consentPrompt": "Keep my family details only to find lost people until {{expiryDate}}.",
+    "addMember": "Add Member",
+    "removeMember": "Remove Member"
+  },
+  "familyQr": {
+    "regSuccess": "Family registration successful",
+    "qrReady": "Your Family Card is ready",
+    "downloadPng": "Download PNG",
+    "downloadPdf": "Download Pass PDF",
+    "print": "Print QR",
+    "saveDevice": "Save to Device",
+    "recoverTitle": "Lost QR Recovery",
+    "scanHistoryTitle": "QR Scan Access Log"
+  },
+  "missing": {
+    "reportedNotice": "A family member has been reported missing",
+    "reportButton": "Report Missing Person",
+    "stayCalmGuidance": "Stay calm near the nearest helpdesk. Volunteers are searching now."
+  },
+  "reunification": {
+    "followupQuestion": "Have you reunited with your family member?",
+    "stillInvestigating": "Volunteers are still searching",
+    "resolvedSuccess": "Family member safely found and closed",
+    "yesButton": "YES, we have reunited",
+    "noButton": "NO, not yet",
+    "verifyQrTitle": "Scan Two QRs to Confirm Reunification"
+  },
+  "crowd": {
+    "heavyCrowdMovement": "This area is very crowded right now",
+    "consentToggle": "Share phone location anonymously to help keep ghats safe",
+    "sharingOn": "Sharing ON (Anonymous)",
+    "withdrawButton": "Stop Sharing Now",
+    "suppressedNotice": "Hidden when fewer than K={{k}} phones are nearby for your privacy"
+  },
+  "emergency": {
+    "nearbyEmergency": "An emergency has been reported nearby",
+    "callHelpline": "Call 112 or 108 immediately"
+  },
+  "ambulance": {
+    "dispatchTitle": "Ambulance Coordination",
+    "approveDispatch": "Approve Ambulance Dispatch"
+  },
+  "traffic": {
+    "statusTitle": "Road & Traffic Updates",
+    "diversionNotice": "Please follow traffic officer diversion signs"
+  },
+  "helpdesk": {
+    "moveToHelpdesk": "Please move towards the designated helpdesk",
+    "scanButton": "Scan Family or Member QR"
+  },
+  "dashboard": {
+    "controlRoomTitle": "Event Control Room",
+    "auditTitle": "Reunification Audit & Metrics"
+  },
+  "settings": {
+    "languageLabel": "Preferred Language",
+    "largeText": "Large Text",
+    "highContrast": "High Contrast",
+    "voiceReadAloud": "Read Aloud",
+    "voiceUnavailable": "Voice playback is unavailable for this language on this device; text guidance is shown."
+  }
+}

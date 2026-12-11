@@ -290,7 +290,7 @@ export function buildIntelSeedData() {
     ['medical', 'critical', 'new', 'Pushkar Ghat North Steps', 17.0011, 81.7705, 'zone-pushkar', 'human', 'Elderly pilgrim experiencing chest pain and dizziness near Pole 02.'],
     ['crowd_surge', 'high', 'assigned', 'Pushkar Ghat Clock Tower Gate', 17.0012, 81.7715, 'zone-pushkar', 'crowd_engine', 'Crowd risk: Zone 1 Pushkar Ghat Main Steps (auto-detected, needs human confirmation)'],
     ['water_rescue', 'critical', 'en_route', 'Kotilingala Deep Steps', 17.0080, 81.7684, 'zone-kotilingala', 'human', 'Pilgrim slipped past safety rope; lifeguards responding.'],
-    ['missing_person_link', 'high', 'acknowledged', 'Help Point A - Pushkar Ghat', 17.0005, 81.7704, 'zone-pushkar', 'assistant', 'Linked to SANGAM missing child case SGM-1042 for field coordination.'],
+    ['missing_person_link', 'high', 'acknowledged', 'Help Point A - Pushkar Ghat', 17.0005, 81.7704, 'zone-pushkar', 'assistant', 'Linked to SANGAMA missing child case SGM-1042 for field coordination.'],
     ['traffic_blockage', 'medium', 'new', 'Riverfront Bund Road', 17.0044, 81.7695, 'zone-pushkar', 'traffic_engine', 'Heavy pilgrim bus bottleneck slowing shuttle bay entry.'],
     ['medical', 'high', 'new', 'Saraswati Ghat Changing Zone', 16.9964, 81.7731, 'zone-saraswati', 'human', 'Severe dehydration and heat exhaustion reported by volunteer.'],
     ['sanitation_infrastructure', 'low', 'resolved', 'Pushkar Ghat Toilet Block 1', 17.0014, 81.7706, 'zone-pushkar', 'human', 'Water supply valve repaired and restored.'],

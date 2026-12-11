@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   AlertTriangle,
@@ -7,14 +7,25 @@ import {
   Eye,
   HeartHandshake,
   MapPin,
+  MessageSquareText,
   ShieldCheck,
+  WifiOff,
 } from 'lucide-react';
 import { useSangam } from '@/context/SangamContext';
-import { Button, Card, Input, Select, SimulatedBadge, StatusChip } from '@/components/ui/Primitives';
+import { Button, Card, Input, SectionHeader, Select, SimulatedBadge, StatusChip } from '@/components/ui/Primitives';
+import { VisualMetricBar } from '@/components/ui/Charts';
+import { EmergencySosBar } from '@/components/ui/EmergencySosBar';
 import { BandQrPreview } from '@/components/qr/QrTools';
+import { FAMILY_QR_V2, FOLLOWUP_ENABLED, GPS_CROWD_ENABLED } from '@/lib/addons/config';
+import { FamilyQrManagementPanel, UnifiedFamilyQrCard } from '@/components/addons/FamilyQrPanel';
+import { FamilyFollowupPromptCard } from '@/components/addons/FollowupAndVerificationPanel';
+import { GpsConsentBeacon } from '@/components/addons/GpsConsentBeacon';
+import { hubFetch } from '@/lib/backend/client';
 import { normalizeClothingText } from '@/lib/matching/matcher';
+import type { FamilyQrToken } from '@/types/addons';
+import type { Family, Pilgrim, Wristband } from '@/types/sangam';
 
-export function PilgrimPortal() {
+export function PilgrimPortal({ onFindFacilities }: { onFindFacilities?: () => void }) {
   const { t } = useTranslation();
   const {
     user,
@@ -26,7 +37,13 @@ export function PilgrimPortal() {
     missingReports,
     caseUpdates,
     notifications,
+    lostItems,
     auditLogs,
+    familyQrTokens,
+    qrScanHistory,
+    followupSchedules,
+    isOffline,
+    refreshData,
     createMissingReport,
     addToast,
     language,
@@ -41,10 +58,95 @@ export function PilgrimPortal() {
   const [marks, setMarks] = useState('');
   const [description, setDescription] = useState('');
   const [checkedInIds, setCheckedInIds] = useState<Record<string, boolean>>({});
+  const [itemSearch, setItemSearch] = useState('');
+  const [smsCodeInput, setSmsCodeInput] = useState('');
+  const [smsBusy, setSmsBusy] = useState(false);
 
-  const myFamily = families[0];
-  const myPilgrims = myFamily ? pilgrims.filter((p) => p.family_id === myFamily.id) : pilgrims.slice(0, 4);
+  const [cachedPass, setCachedPass] = useState<{
+    family: Family;
+    pilgrims: Pilgrim[];
+    wristbands: Wristband[];
+    familyQr?: FamilyQrToken;
+  } | null>(() => {
+    try {
+      const raw = localStorage.getItem('sangam_offline_family_pass');
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  });
+
+  const myFamily = families[0] || cachedPass?.family;
+  const myPilgrims = myFamily
+    ? (pilgrims.filter((p) => p.family_id === myFamily.id).length > 0
+        ? pilgrims.filter((p) => p.family_id === myFamily.id)
+        : cachedPass?.pilgrims || [])
+    : pilgrims.slice(0, 4);
+  const myWristbands = wristbands.length > 0 ? wristbands : cachedPass?.wristbands || [];
+  const activeFamilyQr =
+    (myFamily && familyQrTokens.find((t) => t.family_id === myFamily.id && t.status === 'active')) ||
+    cachedPass?.familyQr;
+
+  // Persist Family QR & wristbands offline in localStorage automatically for zero-data resilience
+  useEffect(() => {
+    if (families[0] && myPilgrims.length > 0) {
+      const bundle = {
+        family: families[0],
+        pilgrims: myPilgrims,
+        wristbands: myWristbands.filter((w) => myPilgrims.some((p) => p.id === w.pilgrim_id)),
+        familyQr: familyQrTokens.find((t) => t.family_id === families[0].id && t.status === 'active'),
+      };
+      try {
+        localStorage.setItem('sangam_offline_family_pass', JSON.stringify(bundle));
+        setCachedPass(bundle);
+      } catch {
+        // ignore storage quota errors
+      }
+    }
+  }, [families, myPilgrims, myWristbands, familyQrTokens]);
+
+  useEffect(() => {
+    if (!smsCodeInput && myWristbands[0]?.short_code) {
+      setSmsCodeInput(`LOST ${myWristbands[0].short_code}`);
+    }
+  }, [myWristbands, smsCodeInput]);
+
+  const handleSendSmsFallback = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cmd = smsCodeInput.trim() || `LOST ${myWristbands[0]?.short_code || 'K7M-4Q2'}`;
+    setSmsBusy(true);
+    try {
+      const res = await hubFetch<{ report: { case_code: string }; matched_short_code?: string }>(
+        '/api/sms-webhook',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            From: '+918688662320',
+            Body: cmd,
+            helpdesk_id: helpdesks[0]?.id,
+          }),
+        },
+        user?.id
+      );
+      await refreshData();
+      addToast(
+        `SMS/USSD Alert "${cmd}" processed -> Case ${res.report.case_code} sent to Control Room!`,
+        'success'
+      );
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : 'SMS fallback failed (hub unreachable)', 'warning');
+    } finally {
+      setSmsBusy(false);
+    }
+  };
   const activeCases = missingReports.filter((m) => m.status !== 'closed');
+  const visibleLostItems = lostItems.filter(
+    (item) =>
+      !itemSearch.trim() ||
+      item.item_category.toLowerCase().includes(itemSearch.toLowerCase()) ||
+      item.description.toLowerCase().includes(itemSearch.toLowerCase()) ||
+      (item.color || '').toLowerCase().includes(itemSearch.toLowerCase())
+  );
 
   const handleQuickSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -88,7 +190,51 @@ export function PilgrimPortal() {
         )}
       </div>
 
+      <EmergencySosBar onFindHelp={onFindFacilities} />
+
+      <Card className="border-teal-200 bg-teal-50/60 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-start gap-2.5">
+          <MapPin className="w-5 h-5 text-teal-700 shrink-0 mt-0.5" />
+          <div>
+            <div className="text-xs font-extrabold uppercase tracking-wide text-teal-900">
+              Where Our Family Meets If Lost
+            </div>
+            <div className="text-sm sm:text-base font-bold text-slate-900">
+              {myFamily?.safe_meeting_point || 'Pushkar Ghat Clock Tower Gate'}
+            </div>
+            <p className="text-xs text-slate-600">
+              Tell children and elders to stay near this landmark or walk to any Help Desk booth.
+            </p>
+          </div>
+        </div>
+        {onFindFacilities && (
+          <Button size="sm" variant="outline" onClick={onFindFacilities}>
+            View Help Booths on Map
+          </Button>
+        )}
+      </Card>
+
+      {GPS_CROWD_ENABLED && (
+        <GpsConsentBeacon
+          familyId={myFamily?.id}
+          userId={user?.id}
+          isOffline={isOffline}
+          addToast={addToast}
+        />
+      )}
+
       {/* Calm Guardian Status Banner */}
+      {FOLLOWUP_ENABLED && (
+        <FamilyFollowupPromptCard
+          user={user}
+          familyId={myFamily?.id}
+          language={language}
+          followups={followupSchedules}
+          missingReports={missingReports}
+          onUpdated={refreshData}
+          addToast={addToast}
+        />
+      )}
       {activeCases.length > 0 && (
         <Card className="border-sky-300 bg-sky-50/70 space-y-2">
           <div className="flex items-center gap-2 font-bold text-sky-950">
@@ -98,15 +244,40 @@ export function PilgrimPortal() {
           {activeCases.map((c) => {
             const desk = helpdesks.find((h) => h.id === c.helpdesk_id);
             const timeline = caseUpdates.filter((u) => u.missing_report_id === c.id);
+            const journeySteps = ['Reported', 'Matched', 'Verifying', 'Reunited'];
+            const currentIdx =
+              c.status === 'reunited' || c.status === 'closed'
+                ? 3
+                : c.status === 'verifying'
+                ? 2
+                : c.status === 'matched'
+                ? 1
+                : 0;
             return (
-              <div key={c.id} className="p-3 bg-white rounded-xl border border-sky-200 space-y-2">
+              <div key={c.id} className="p-3.5 bg-white rounded-xl border border-sky-200 space-y-2.5 shadow-2xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="font-bold text-sm text-slate-900">
                     Case {c.case_code} • {c.last_seen_label}
                   </div>
                   <StatusChip status={c.status} />
                 </div>
-                <p className="text-xs text-slate-700">
+
+                {/* Visual Case Journey Stepper */}
+                <div className="grid grid-cols-4 gap-1.5 pt-0.5">
+                  {journeySteps.map((stepLabel, idx) => {
+                    const reached = idx <= currentIdx;
+                    return (
+                      <div key={stepLabel} className="space-y-1">
+                        <div className={`h-1.5 rounded-full transition-all ${reached ? 'bg-teal-600' : 'bg-slate-200'}`} />
+                        <div className={`text-[10px] font-bold text-center ${reached ? 'text-teal-900' : 'text-slate-400'}`}>
+                          {stepLabel}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <p className="text-xs text-slate-700 leading-relaxed">
                   {c.status === 'matched' || c.status === 'verifying'
                     ? language === 'te'
                       ? `మీ కుటుంబ సభ్యులు ${desk?.name_te || 'సహాయ కేంద్రం'} వద్ద సురక్షితంగా ఉన్నారు. దయచేసి ప్రశాంతంగా OTP/ఫ్యామిలీ పాస్‌తో అక్కడికి రండి.`
@@ -225,15 +396,66 @@ export function PilgrimPortal() {
             </div>
           )}
         </form>
+
+        {/* SMS / USSD Low-Connectivity Missing Report Fallback */}
+        <form onSubmit={handleSendSmsFallback} className="pt-3 border-t border-orange-200/80 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+              <MessageSquareText className="w-4 h-4 text-teal-700" />
+              No Mobile Data? SMS / USSD Fallback (Feature-Phone Compatible)
+            </div>
+            <SimulatedBadge label="SMS +918688662320" />
+          </div>
+          <p className="text-[11px] text-slate-600">
+            Send a simple SMS code like <code className="font-mono font-bold text-teal-900">LOST K7M-4Q2</code> to immediately alert the Control Room dashboard.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Input
+              value={smsCodeInput}
+              onChange={(e) => setSmsCodeInput(e.target.value)}
+              placeholder="LOST K7M-4Q2"
+              className="w-full sm:w-56 font-mono text-xs"
+            />
+            <Button type="submit" size="sm" variant="outline" disabled={smsBusy}>
+              {smsBusy ? 'Sending SMS...' : 'Test SMS / USSD Missing Alert'}
+            </Button>
+          </div>
+        </form>
       </Card>
+
+      {/* Offline-Cached Family QR Safety Card (Always Loads Without Mobile Data) */}
+      {myFamily && activeFamilyQr && (
+        <div className="space-y-2">
+          {isOffline && (
+            <div className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-300 text-xs font-bold text-emerald-900 flex items-center gap-2">
+              <WifiOff className="w-4 h-4" />
+              Offline PWA Cache Active — Your Family QR Card &amp; Wristband Short Codes loaded locally without mobile data.
+            </div>
+          )}
+          <UnifiedFamilyQrCard
+            family={myFamily}
+            familyQr={activeFamilyQr}
+            pilgrims={myPilgrims}
+            wristbands={myWristbands}
+          />
+        </div>
+      )}
 
       {/* Group Status & Digital-Twin Wristbands + Family Safety Check-in (P2) */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <Card className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="font-bold text-slate-900">Family Group Digital Twin & Safety Check-In</h3>
-            <SimulatedBadge label="P2 Check-in" />
-          </div>
+          <SectionHeader
+            title="Family Safety Check-In"
+            subtitle="One-tap confirmation that each group member is safe with you"
+          />
+          {myPilgrims.length > 0 && (
+            <VisualMetricBar
+              label="Group Members Checked In"
+              value={myPilgrims.filter((p) => checkedInIds[p.id]).length}
+              max={myPilgrims.length}
+              tone="emerald"
+            />
+          )}
           <div className="space-y-2.5">
             {myPilgrims.map((p) => {
               const wb = wristbands.find((w) => w.pilgrim_id === p.id);
@@ -292,7 +514,7 @@ export function PilgrimPortal() {
           <Card className="space-y-3">
             <h3 className="font-bold text-slate-900 flex items-center gap-2">
               <Eye className="w-4 h-4 text-teal-700" />
-              Who Accessed Your Family Data (Audit Log)
+              Data Access History
             </h3>
             {auditLogs.length === 0 ? (
               <div className="text-xs text-slate-500 py-2 flex items-center gap-1.5">
@@ -313,6 +535,65 @@ export function PilgrimPortal() {
           </Card>
         </div>
       </div>
+
+      {FAMILY_QR_V2 && myFamily && (
+        <FamilyQrManagementPanel
+          user={user}
+          family={myFamily}
+          familyQr={familyQrTokens.find((t) => t.family_id === myFamily.id && t.status === 'active')}
+          members={myPilgrims}
+          wristbands={wristbands}
+          scanHistory={qrScanHistory}
+          onChanged={refreshData}
+          addToast={addToast}
+        />
+      )}
+
+      {/* Found Bags, Phones & Belongings at Help Desks */}
+      <Card className="space-y-3 border-orange-200">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="font-bold text-slate-900 text-sm sm:text-base">
+              Found Bags, Phones &amp; Items at Help Desks ({visibleLostItems.length})
+            </h3>
+            <p className="text-xs text-slate-600">
+              Search items turned in by volunteers. Bring your Family Card to claim yours at that desk.
+            </p>
+          </div>
+          <Input
+            value={itemSearch}
+            onChange={(e) => setItemSearch(e.target.value)}
+            placeholder="Search bag, phone, glasses..."
+            className="w-full sm:w-56 text-xs py-1.5"
+          />
+        </div>
+        {visibleLostItems.length === 0 ? (
+          <p className="text-xs text-slate-500">No matching lost items reported at Help Desks right now.</p>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-60 overflow-y-auto text-xs">
+            {visibleLostItems.map((it) => {
+              const desk = helpdesks.find((h) => h.id === it.helpdesk_id);
+              return (
+                <div key={it.id} className="p-2.5 rounded-xl border bg-slate-50 space-y-1">
+                  <div className="flex items-center justify-between font-bold text-slate-900">
+                    <span className="uppercase">{it.item_category}</span>
+                    <span className="px-2 py-0.5 rounded-full bg-teal-100 text-teal-900 text-[10px]">
+                      {it.status}
+                    </span>
+                  </div>
+                  <div className="text-slate-700">
+                    {it.description}
+                    {it.color ? ` (${it.color})` : ''}
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    Held at: <strong>{desk?.name || it.found_label || 'Help Point A'}</strong>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </Card>
     </div>
   );
 }

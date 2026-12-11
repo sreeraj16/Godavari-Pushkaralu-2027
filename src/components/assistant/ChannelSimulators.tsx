@@ -30,7 +30,7 @@ export function ChannelSimulators({ defaultLang = 'hi' }: { defaultLang?: Assist
     {
       role: 'bot',
       modality: 'text',
-      text: 'Namaste! Welcome to SANGAM WhatsApp Help (Simulated). Send a text or voice note in తెలుగు, हिन्दी, ଓଡ଼ିଆ, தமிழ், or English.',
+      text: 'Namaste! Welcome to SANGAMA WhatsApp Help (Demo). Send text or voice in తెలుగు, हिन्दी, ଓଡ଼ିଆ, தமிழ், or English.',
     },
   ]);
 
@@ -62,7 +62,7 @@ export function ChannelSimulators({ defaultLang = 'hi' }: { defaultLang?: Assist
     if (!overrideText) setWaInput('');
 
     const res = await simulateWhatsAppWebhook({
-      from: 'whatsapp:+919848000000',
+      from: 'whatsapp:+918688662320',
       text,
       modality,
       language: waLang,
@@ -83,8 +83,8 @@ export function ChannelSimulators({ defaultLang = 'hi' }: { defaultLang?: Assist
   const handleStartCall = async () => {
     setCallActive(true);
     setCallLog([]);
-    const res = await simulateVoiceWebhook({ from: '+919848000001', language: callLang });
-    const greeting = res.greeting || 'Welcome to SANGAM helpline. Speak your question or press 0 for a human.';
+    const res = await simulateVoiceWebhook({ from: '+918688662320', language: callLang });
+    const greeting = res.greeting || 'Welcome to SANGAMA helpline. Speak your question or press 0 for a helper.';
     setCallLog([{ role: 'ivr', text: greeting }]);
     speakText(greeting, 'en');
   };
@@ -96,7 +96,7 @@ export function ChannelSimulators({ defaultLang = 'hi' }: { defaultLang?: Assist
     if (!opts.digits) setCallSpeech('');
 
     const res = await simulateVoiceWebhook({
-      from: '+919848000001',
+      from: '+918688662320',
       digits: opts.digits,
       speech: opts.speech,
       language: callLang,
@@ -120,7 +120,7 @@ export function ChannelSimulators({ defaultLang = 'hi' }: { defaultLang?: Assist
               <SimulatedBadge label={twilioConfigured ? 'TWILIO LIVE + SIM' : 'SIMULATED (NO TWILIO CREDS)'} />
             </div>
             <p className="text-xs text-slate-600">
-              Calls the exact same shared SANGAM assistant pipeline & webhook endpoints (`/api/webhooks/whatsapp` & `/api/webhooks/voice`).
+              Uses the same SANGAMA helpline system (`/api/webhooks/whatsapp` & `/api/webhooks/voice`).
             </p>
           </div>
         </div>
@@ -141,7 +141,7 @@ export function ChannelSimulators({ defaultLang = 'hi' }: { defaultLang?: Assist
               <MessageCircle className="w-4 h-4" />
               WHATSAPP SIMULATOR (Twilio Sandbox / Meta Cloud Compatible)
             </div>
-            <div className="flex gap-1">
+            <div className="flex flex-wrap gap-1">
               {PRIMARY_ASSISTANT_LANGUAGES.map((l) => (
                 <button
                   key={l.code}
@@ -184,7 +184,7 @@ export function ChannelSimulators({ defaultLang = 'hi' }: { defaultLang?: Assist
               onKeyDown={(e) => {
                 if (e.key === 'Enter') handleSendWhatsApp('text');
               }}
-              className="flex-1 min-w-[200px]"
+              className="flex-1 min-w-0 sm:min-w-[200px]"
             />
             <Button size="sm" variant="primary" onClick={() => handleSendWhatsApp('text')}>
               <Send className="w-3.5 h-3.5" /> Send Text
@@ -212,7 +212,7 @@ export function ChannelSimulators({ defaultLang = 'hi' }: { defaultLang?: Assist
               <PhoneCall className="w-4 h-4 text-emerald-400" />
               PHONE CALL SIMULATOR (Twilio Voice &lt;Gather&gt; / &lt;Say&gt;)
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {PRIMARY_ASSISTANT_LANGUAGES.map((l) => (
                 <button
                   key={l.code}
@@ -282,7 +282,7 @@ export function ChannelSimulators({ defaultLang = 'hi' }: { defaultLang?: Assist
                         c.role === 'ivr' ? 'bg-teal-50 border border-teal-200 text-teal-950' : 'bg-white border border-slate-200 text-slate-900 text-right'
                       }`}
                     >
-                      <span className="font-bold uppercase text-[10px] mr-1.5">{c.role === 'ivr' ? 'SANGAM IVR:' : 'CALLER:'}</span>
+                      <span className="font-bold uppercase text-[10px] mr-1.5">{c.role === 'ivr' ? 'SANGAMA PHONE:' : 'CALLER:'}</span>
                       <span>{c.text}</span>
                       {c.role === 'ivr' && (
                         <button

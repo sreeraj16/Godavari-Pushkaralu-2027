@@ -10,21 +10,21 @@ CREATE EXTENSION IF NOT EXISTS "pg_trgm";
 -- ----------------------------------------------------------------------------
 -- ENUMS
 -- ----------------------------------------------------------------------------
-CREATE TYPE user_role AS ENUM ('pilgrim', 'volunteer', 'helpdesk', 'police', 'admin');
-CREATE TYPE age_group_type AS ENUM ('child', 'adult', 'elderly');
-CREATE TYPE case_status AS ENUM ('missing', 'found', 'matched', 'verifying', 'reunited', 'closed');
-CREATE TYPE priority_level AS ENUM ('normal', 'high', 'critical', 'golden_hour_escalated');
-CREATE TYPE escalation_tier AS ENUM ('local_desk', 'regional_coordinator', 'central_command', 'police');
-CREATE TYPE wristband_status AS ENUM ('active', 'revoked', 'expired');
-CREATE TYPE match_type AS ENUM ('exact_band', 'description_ranked', 'duplicate_candidate');
-CREATE TYPE match_status AS ENUM ('suggested', 'confirmed', 'rejected', 'merged');
-CREATE TYPE handover_method AS ENUM ('otp', 'qr_family_match', 'police_override');
-CREATE TYPE lost_item_status AS ENUM ('unclaimed', 'claimed', 'disposed');
+DO $$ BEGIN CREATE TYPE user_role AS ENUM ('pilgrim', 'volunteer', 'helpdesk', 'police', 'admin'); EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN CREATE TYPE age_group_type AS ENUM ('child', 'adult', 'elderly'); EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN CREATE TYPE case_status AS ENUM ('missing', 'found', 'matched', 'verifying', 'reunited', 'closed'); EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN CREATE TYPE priority_level AS ENUM ('normal', 'high', 'critical', 'golden_hour_escalated'); EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN CREATE TYPE escalation_tier AS ENUM ('local_desk', 'regional_coordinator', 'central_command', 'police'); EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN CREATE TYPE wristband_status AS ENUM ('active', 'revoked', 'expired'); EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN CREATE TYPE match_type AS ENUM ('exact_band', 'description_ranked', 'duplicate_candidate'); EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN CREATE TYPE match_status AS ENUM ('suggested', 'confirmed', 'rejected', 'merged'); EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN CREATE TYPE handover_method AS ENUM ('otp', 'qr_family_match', 'police_override'); EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN CREATE TYPE lost_item_status AS ENUM ('unclaimed', 'claimed', 'disposed'); EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
 -- ----------------------------------------------------------------------------
 -- 1. EVENTS (Reusable event configuration)
 -- ----------------------------------------------------------------------------
-CREATE TABLE events (
+CREATE TABLE IF NOT EXISTS events (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   slug TEXT UNIQUE NOT NULL,
   name TEXT NOT NULL,
@@ -50,7 +50,7 @@ CREATE TABLE events (
 -- ----------------------------------------------------------------------------
 -- 2. HELPDESKS
 -- ----------------------------------------------------------------------------
-CREATE TABLE helpdesks (
+CREATE TABLE IF NOT EXISTS helpdesks (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   event_id UUID NOT NULL REFERENCES events(id) ON DELETE CASCADE,
   code TEXT UNIQUE NOT NULL,
@@ -68,12 +68,12 @@ CREATE TABLE helpdesks (
   last_heartbeat_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE INDEX idx_helpdesks_event ON helpdesks(event_id);
+CREATE INDEX IF NOT EXISTS idx_helpdesks_event ON helpdesks(event_id);
 
 -- ----------------------------------------------------------------------------
 -- 3. LOCATION POLES (Ghat pole & barricade QRs)
 -- ----------------------------------------------------------------------------
-CREATE TABLE location_poles (
+CREATE TABLE IF NOT EXISTS location_poles (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   event_id UUID NOT NULL REFERENCES events(id) ON DELETE CASCADE,
   pole_code TEXT UNIQUE NOT NULL,
@@ -86,12 +86,12 @@ CREATE TABLE location_poles (
   nearest_helpdesk_id UUID REFERENCES helpdesks(id),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE INDEX idx_poles_code ON location_poles(pole_code);
+CREATE INDEX IF NOT EXISTS idx_poles_code ON location_poles(pole_code);
 
 -- ----------------------------------------------------------------------------
 -- 4. VOLUNTEERS / STAFF PROFILES (Mapped to auth.users)
 -- ----------------------------------------------------------------------------
-CREATE TABLE volunteers (
+CREATE TABLE IF NOT EXISTS volunteers (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID UNIQUE NOT NULL, -- maps to auth.users.id
   event_id UUID NOT NULL REFERENCES events(id) ON DELETE CASCADE,
@@ -105,13 +105,13 @@ CREATE TABLE volunteers (
   phone_masked TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE INDEX idx_volunteers_user ON volunteers(user_id);
-CREATE INDEX idx_volunteers_helpdesk ON volunteers(assigned_helpdesk_id);
+CREATE INDEX IF NOT EXISTS idx_volunteers_user ON volunteers(user_id);
+CREATE INDEX IF NOT EXISTS idx_volunteers_helpdesk ON volunteers(assigned_helpdesk_id);
 
 -- ----------------------------------------------------------------------------
 -- 5. FAMILIES
 -- ----------------------------------------------------------------------------
-CREATE TABLE families (
+CREATE TABLE IF NOT EXISTS families (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   event_id UUID NOT NULL REFERENCES events(id) ON DELETE CASCADE,
   family_code TEXT UNIQUE NOT NULL, -- e.g. FAM-2027-8841
@@ -124,12 +124,12 @@ CREATE TABLE families (
   created_by UUID,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE INDEX idx_families_owner ON families(owner_user_id);
+CREATE INDEX IF NOT EXISTS idx_families_owner ON families(owner_user_id);
 
 -- ----------------------------------------------------------------------------
 -- 6. PILGRIMS
 -- ----------------------------------------------------------------------------
-CREATE TABLE pilgrims (
+CREATE TABLE IF NOT EXISTS pilgrims (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   event_id UUID NOT NULL REFERENCES events(id) ON DELETE CASCADE,
   family_id UUID REFERENCES families(id) ON DELETE SET NULL,
@@ -151,14 +151,14 @@ CREATE TABLE pilgrims (
   anonymized_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE INDEX idx_pilgrims_family ON pilgrims(family_id);
-CREATE INDEX idx_pilgrims_owner ON pilgrims(owner_user_id);
-CREATE INDEX idx_pilgrims_age_group ON pilgrims(age_group);
+CREATE INDEX IF NOT EXISTS idx_pilgrims_family ON pilgrims(family_id);
+CREATE INDEX IF NOT EXISTS idx_pilgrims_owner ON pilgrims(owner_user_id);
+CREATE INDEX IF NOT EXISTS idx_pilgrims_age_group ON pilgrims(age_group);
 
 -- ----------------------------------------------------------------------------
 -- 7. FAMILY MEMBERS
 -- ----------------------------------------------------------------------------
-CREATE TABLE family_members (
+CREATE TABLE IF NOT EXISTS family_members (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   family_id UUID NOT NULL REFERENCES families(id) ON DELETE CASCADE,
   pilgrim_id UUID NOT NULL REFERENCES pilgrims(id) ON DELETE CASCADE,
@@ -171,7 +171,7 @@ CREATE TABLE family_members (
 -- ----------------------------------------------------------------------------
 -- 8. WRISTBANDS (Opaque token + Ed25519 signature, NO PII)
 -- ----------------------------------------------------------------------------
-CREATE TABLE wristbands (
+CREATE TABLE IF NOT EXISTS wristbands (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   event_id UUID NOT NULL REFERENCES events(id) ON DELETE CASCADE,
   pilgrim_id UUID NOT NULL REFERENCES pilgrims(id) ON DELETE CASCADE,
@@ -184,14 +184,14 @@ CREATE TABLE wristbands (
   issued_by UUID,
   issued_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE INDEX idx_wristbands_token ON wristbands(token);
-CREATE INDEX idx_wristbands_short_code ON wristbands(short_code);
-CREATE INDEX idx_wristbands_pilgrim ON wristbands(pilgrim_id);
+CREATE INDEX IF NOT EXISTS idx_wristbands_token ON wristbands(token);
+CREATE INDEX IF NOT EXISTS idx_wristbands_short_code ON wristbands(short_code);
+CREATE INDEX IF NOT EXISTS idx_wristbands_pilgrim ON wristbands(pilgrim_id);
 
 -- ----------------------------------------------------------------------------
 -- 9. CONSENTS
 -- ----------------------------------------------------------------------------
-CREATE TABLE consents (
+CREATE TABLE IF NOT EXISTS consents (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   pilgrim_id UUID NOT NULL REFERENCES pilgrims(id) ON DELETE CASCADE,
   family_id UUID REFERENCES families(id) ON DELETE CASCADE,
@@ -209,7 +209,7 @@ CREATE TABLE consents (
 -- ----------------------------------------------------------------------------
 -- 10. MISSING REPORTS
 -- ----------------------------------------------------------------------------
-CREATE TABLE missing_reports (
+CREATE TABLE IF NOT EXISTS missing_reports (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   case_code TEXT UNIQUE NOT NULL,
   event_id UUID NOT NULL REFERENCES events(id) ON DELETE CASCADE,
@@ -246,15 +246,15 @@ CREATE TABLE missing_reports (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE INDEX idx_missing_status ON missing_reports(status);
-CREATE INDEX idx_missing_helpdesk ON missing_reports(helpdesk_id);
-CREATE INDEX idx_missing_created ON missing_reports(created_at DESC);
-CREATE INDEX idx_missing_family ON missing_reports(family_id);
+CREATE INDEX IF NOT EXISTS idx_missing_status ON missing_reports(status);
+CREATE INDEX IF NOT EXISTS idx_missing_helpdesk ON missing_reports(helpdesk_id);
+CREATE INDEX IF NOT EXISTS idx_missing_created ON missing_reports(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_missing_family ON missing_reports(family_id);
 
 -- ----------------------------------------------------------------------------
 -- 11. FOUND REPORTS
 -- ----------------------------------------------------------------------------
-CREATE TABLE found_reports (
+CREATE TABLE IF NOT EXISTS found_reports (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   report_code TEXT UNIQUE NOT NULL,
   event_id UUID NOT NULL REFERENCES events(id) ON DELETE CASCADE,
@@ -291,15 +291,15 @@ CREATE TABLE found_reports (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE INDEX idx_found_status ON found_reports(status);
-CREATE INDEX idx_found_helpdesk ON found_reports(helpdesk_id);
-CREATE INDEX idx_found_token ON found_reports(scanned_token);
-CREATE INDEX idx_found_created ON found_reports(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_found_status ON found_reports(status);
+CREATE INDEX IF NOT EXISTS idx_found_helpdesk ON found_reports(helpdesk_id);
+CREATE INDEX IF NOT EXISTS idx_found_token ON found_reports(scanned_token);
+CREATE INDEX IF NOT EXISTS idx_found_created ON found_reports(created_at DESC);
 
 -- ----------------------------------------------------------------------------
 -- 12. POTENTIAL MATCHES (Explainable ranking + duplicate candidates)
 -- ----------------------------------------------------------------------------
-CREATE TABLE potential_matches (
+CREATE TABLE IF NOT EXISTS potential_matches (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   event_id UUID NOT NULL REFERENCES events(id) ON DELETE CASCADE,
   missing_report_id UUID NOT NULL REFERENCES missing_reports(id) ON DELETE CASCADE,
@@ -316,13 +316,13 @@ CREATE TABLE potential_matches (
   review_notes TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE INDEX idx_matches_missing ON potential_matches(missing_report_id);
-CREATE INDEX idx_matches_status ON potential_matches(status);
+CREATE INDEX IF NOT EXISTS idx_matches_missing ON potential_matches(missing_report_id);
+CREATE INDEX IF NOT EXISTS idx_matches_status ON potential_matches(status);
 
 -- ----------------------------------------------------------------------------
 -- 13. REUNIFICATIONS (OTP + Two-Person Approval + Receipt)
 -- ----------------------------------------------------------------------------
-CREATE TABLE reunifications (
+CREATE TABLE IF NOT EXISTS reunifications (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   event_id UUID NOT NULL REFERENCES events(id) ON DELETE CASCADE,
   missing_report_id UUID NOT NULL REFERENCES missing_reports(id),
@@ -345,12 +345,12 @@ CREATE TABLE reunifications (
   completed_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE INDEX idx_reunifications_case ON reunifications(missing_report_id);
+CREATE INDEX IF NOT EXISTS idx_reunifications_case ON reunifications(missing_report_id);
 
 -- ----------------------------------------------------------------------------
 -- 14. CASE UPDATES (Shared Timeline)
 -- ----------------------------------------------------------------------------
-CREATE TABLE case_updates (
+CREATE TABLE IF NOT EXISTS case_updates (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   missing_report_id UUID REFERENCES missing_reports(id) ON DELETE CASCADE,
   found_report_id UUID REFERENCES found_reports(id) ON DELETE CASCADE,
@@ -365,12 +365,12 @@ CREATE TABLE case_updates (
   idempotency_key UUID UNIQUE NOT NULL DEFAULT gen_random_uuid(),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE INDEX idx_case_updates_missing ON case_updates(missing_report_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_case_updates_missing ON case_updates(missing_report_id, created_at);
 
 -- ----------------------------------------------------------------------------
 -- 15. SYNC QUEUE (Server-side idempotency & conflict tracking)
 -- ----------------------------------------------------------------------------
-CREATE TABLE sync_queue (
+CREATE TABLE IF NOT EXISTS sync_queue (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   idempotency_key UUID UNIQUE NOT NULL,
   device_id TEXT NOT NULL,
@@ -384,12 +384,12 @@ CREATE TABLE sync_queue (
   conflict_detected BOOLEAN NOT NULL DEFAULT false,
   conflict_resolution TEXT
 );
-CREATE INDEX idx_sync_device ON sync_queue(device_id, server_received_at DESC);
+CREATE INDEX IF NOT EXISTS idx_sync_device ON sync_queue(device_id, server_received_at DESC);
 
 -- ----------------------------------------------------------------------------
 -- 16. DEVICES
 -- ----------------------------------------------------------------------------
-CREATE TABLE devices (
+CREATE TABLE IF NOT EXISTS devices (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   device_id TEXT UNIQUE NOT NULL,
   device_name TEXT NOT NULL,
@@ -404,7 +404,7 @@ CREATE TABLE devices (
 -- ----------------------------------------------------------------------------
 -- 17. AUDIT LOGS (Sensitive access & suspicious activity flagging)
 -- ----------------------------------------------------------------------------
-CREATE TABLE audit_logs (
+CREATE TABLE IF NOT EXISTS audit_logs (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   actor_id UUID,
   actor_role user_role,
@@ -422,14 +422,14 @@ CREATE TABLE audit_logs (
   metadata JSONB DEFAULT '{}'::jsonb,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE INDEX idx_audit_created ON audit_logs(created_at DESC);
-CREATE INDEX idx_audit_pilgrim ON audit_logs(pilgrim_id);
-CREATE INDEX idx_audit_actor_denied ON audit_logs(actor_id, denied, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_pilgrim ON audit_logs(pilgrim_id);
+CREATE INDEX IF NOT EXISTS idx_audit_actor_denied ON audit_logs(actor_id, denied, created_at DESC);
 
 -- ----------------------------------------------------------------------------
 -- 18. ANNOUNCEMENTS (Strictly anonymized public screen/PA messages)
 -- ----------------------------------------------------------------------------
-CREATE TABLE announcements (
+CREATE TABLE IF NOT EXISTS announcements (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   event_id UUID NOT NULL REFERENCES events(id) ON DELETE CASCADE,
   helpdesk_id UUID REFERENCES helpdesks(id),
@@ -446,7 +446,7 @@ CREATE TABLE announcements (
 -- ----------------------------------------------------------------------------
 -- 19. NOTIFICATIONS
 -- ----------------------------------------------------------------------------
-CREATE TABLE notifications (
+CREATE TABLE IF NOT EXISTS notifications (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   event_id UUID NOT NULL REFERENCES events(id) ON DELETE CASCADE,
   recipient_user_id UUID,
@@ -464,7 +464,7 @@ CREATE TABLE notifications (
 -- ----------------------------------------------------------------------------
 -- 20. OTP CHALLENGES
 -- ----------------------------------------------------------------------------
-CREATE TABLE otp_challenges (
+CREATE TABLE IF NOT EXISTS otp_challenges (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   pilgrim_id UUID REFERENCES pilgrims(id) ON DELETE CASCADE,
   family_id UUID REFERENCES families(id) ON DELETE CASCADE,
@@ -481,7 +481,7 @@ CREATE TABLE otp_challenges (
 -- ----------------------------------------------------------------------------
 -- 21. LOST ITEMS (P2 Module)
 -- ----------------------------------------------------------------------------
-CREATE TABLE lost_items (
+CREATE TABLE IF NOT EXISTS lost_items (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   event_id UUID NOT NULL REFERENCES events(id) ON DELETE CASCADE,
   helpdesk_id UUID REFERENCES helpdesks(id),
@@ -517,7 +517,7 @@ LANGUAGE sql
 STABLE
 SECURITY DEFINER
 AS $$
-  SELECT current_user_role() IN ('volunteer', 'helpdesk', 'police', 'admin');
+  SELECT current_user_role()::text IN ('volunteer', 'helpdesk', 'police', 'admin');
 $$;
 
 CREATE OR REPLACE FUNCTION is_senior_staff()
@@ -526,7 +526,7 @@ LANGUAGE sql
 STABLE
 SECURITY DEFINER
 AS $$
-  SELECT current_user_role() IN ('helpdesk', 'police', 'admin');
+  SELECT current_user_role()::text IN ('helpdesk', 'police', 'admin');
 $$;
 
 -- Flag repeated denied lookups automatically in audit_logs
@@ -552,6 +552,7 @@ BEGIN
 END;
 $$;
 
+DROP TRIGGER IF EXISTS trg_audit_suspicious ON audit_logs;
 CREATE TRIGGER trg_audit_suspicious
 BEFORE INSERT ON audit_logs
 FOR EACH ROW EXECUTE FUNCTION check_suspicious_access();
@@ -607,97 +608,136 @@ ALTER TABLE otp_challenges ENABLE ROW LEVEL SECURITY;
 ALTER TABLE lost_items ENABLE ROW LEVEL SECURITY;
 
 -- Public read-only tables (zero PII)
+DROP POLICY IF EXISTS events_public_read ON events;
 CREATE POLICY events_public_read ON events FOR SELECT USING (true);
-CREATE POLICY events_admin_write ON events FOR ALL USING (current_user_role() = 'admin');
+DROP POLICY IF EXISTS events_admin_write ON events;
+CREATE POLICY events_admin_write ON events FOR ALL USING (current_user_role()::text = 'admin');
 
+DROP POLICY IF EXISTS helpdesks_public_read ON helpdesks;
 CREATE POLICY helpdesks_public_read ON helpdesks FOR SELECT USING (true);
+DROP POLICY IF EXISTS helpdesks_staff_update ON helpdesks;
 CREATE POLICY helpdesks_staff_update ON helpdesks FOR UPDATE USING (is_senior_staff());
-CREATE POLICY helpdesks_admin_all ON helpdesks FOR ALL USING (current_user_role() = 'admin');
+DROP POLICY IF EXISTS helpdesks_admin_all ON helpdesks;
+CREATE POLICY helpdesks_admin_all ON helpdesks FOR ALL USING (current_user_role()::text = 'admin');
 
+DROP POLICY IF EXISTS poles_public_read ON location_poles;
 CREATE POLICY poles_public_read ON location_poles FOR SELECT USING (true);
-CREATE POLICY poles_admin_all ON location_poles FOR ALL USING (current_user_role() = 'admin');
+DROP POLICY IF EXISTS poles_admin_all ON location_poles;
+CREATE POLICY poles_admin_all ON location_poles FOR ALL USING (current_user_role()::text = 'admin');
 
 -- Announcements: public read (strictly anonymized content), senior staff write
+DROP POLICY IF EXISTS announcements_public_read ON announcements;
 CREATE POLICY announcements_public_read ON announcements FOR SELECT USING (is_active = true);
+DROP POLICY IF EXISTS announcements_staff_write ON announcements;
 CREATE POLICY announcements_staff_write ON announcements FOR INSERT WITH CHECK (is_senior_staff());
+DROP POLICY IF EXISTS announcements_staff_update ON announcements;
 CREATE POLICY announcements_staff_update ON announcements FOR UPDATE USING (is_senior_staff());
 
 -- Volunteers: staff can view roster; admin manages roles
+DROP POLICY IF EXISTS volunteers_self_or_staff ON volunteers;
 CREATE POLICY volunteers_self_or_staff ON volunteers FOR SELECT USING (user_id = auth.uid() OR is_staff());
-CREATE POLICY volunteers_admin_all ON volunteers FOR ALL USING (current_user_role() = 'admin');
+DROP POLICY IF EXISTS volunteers_admin_all ON volunteers;
+CREATE POLICY volunteers_admin_all ON volunteers FOR ALL USING (current_user_role()::text = 'admin');
 
 -- Families: guardian owns their family; senior staff/police can view; volunteers blocked from raw family phone
+DROP POLICY IF EXISTS families_owner_or_senior ON families;
 CREATE POLICY families_owner_or_senior ON families FOR SELECT USING (
-  owner_user_id = auth.uid() OR current_user_role() IN ('helpdesk', 'police', 'admin')
+  owner_user_id = auth.uid() OR current_user_role()::text IN ('helpdesk', 'police', 'admin')
 );
+DROP POLICY IF EXISTS families_insert ON families;
 CREATE POLICY families_insert ON families FOR INSERT WITH CHECK (
   auth.uid() IS NOT NULL
 );
+DROP POLICY IF EXISTS families_update ON families;
 CREATE POLICY families_update ON families FOR UPDATE USING (
   owner_user_id = auth.uid() OR is_senior_staff()
 );
 
 -- Pilgrims: children & personal records NEVER publicly searchable.
 -- Guardians see their own; staff see case-relevant access (UI + Edge Functions enforce masked phone).
+DROP POLICY IF EXISTS pilgrims_select ON pilgrims;
 CREATE POLICY pilgrims_select ON pilgrims FOR SELECT USING (
   owner_user_id = auth.uid() OR is_staff()
 );
+DROP POLICY IF EXISTS pilgrims_insert ON pilgrims;
 CREATE POLICY pilgrims_insert ON pilgrims FOR INSERT WITH CHECK (auth.uid() IS NOT NULL);
+DROP POLICY IF EXISTS pilgrims_update ON pilgrims;
 CREATE POLICY pilgrims_update ON pilgrims FOR UPDATE USING (
   owner_user_id = auth.uid() OR is_senior_staff()
 );
 
+DROP POLICY IF EXISTS family_members_select ON family_members;
 CREATE POLICY family_members_select ON family_members FOR SELECT USING (
   EXISTS (SELECT 1 FROM families f WHERE f.id = family_id AND (f.owner_user_id = auth.uid() OR is_staff()))
 );
+DROP POLICY IF EXISTS family_members_insert ON family_members;
 CREATE POLICY family_members_insert ON family_members FOR INSERT WITH CHECK (auth.uid() IS NOT NULL);
 
 -- Wristbands: opaque tokens readable by owner or staff
+DROP POLICY IF EXISTS wristbands_select ON wristbands;
 CREATE POLICY wristbands_select ON wristbands FOR SELECT USING (
   is_staff() OR EXISTS (SELECT 1 FROM pilgrims p WHERE p.id = pilgrim_id AND p.owner_user_id = auth.uid())
 );
+DROP POLICY IF EXISTS wristbands_insert ON wristbands;
 CREATE POLICY wristbands_insert ON wristbands FOR INSERT WITH CHECK (is_staff() OR auth.uid() IS NOT NULL);
 
 -- Consents
+DROP POLICY IF EXISTS consents_select ON consents;
 CREATE POLICY consents_select ON consents FOR SELECT USING (
   consented_by_user_id = auth.uid() OR is_senior_staff()
 );
+DROP POLICY IF EXISTS consents_insert ON consents;
 CREATE POLICY consents_insert ON consents FOR INSERT WITH CHECK (auth.uid() IS NOT NULL);
 
 -- Missing Reports: guardians see their own family's reports; all staff see across help points
+DROP POLICY IF EXISTS missing_select ON missing_reports;
 CREATE POLICY missing_select ON missing_reports FOR SELECT USING (
   is_staff()
   OR reported_by_user_id = auth.uid()
   OR EXISTS (SELECT 1 FROM families f WHERE f.id = family_id AND f.owner_user_id = auth.uid())
 );
+DROP POLICY IF EXISTS missing_insert ON missing_reports;
 CREATE POLICY missing_insert ON missing_reports FOR INSERT WITH CHECK (auth.uid() IS NOT NULL);
+DROP POLICY IF EXISTS missing_update ON missing_reports;
 CREATE POLICY missing_update ON missing_reports FOR UPDATE USING (is_staff());
 -- Case cancellation / deletion restricted: only police/admin, never volunteers
+DROP POLICY IF EXISTS missing_delete_restricted ON missing_reports;
 CREATE POLICY missing_delete_restricted ON missing_reports FOR DELETE USING (
-  current_user_role() IN ('police', 'admin')
+  current_user_role()::text IN ('police', 'admin')
 );
 
 -- Found Reports: staff read/write; guardians cannot browse random found children
+DROP POLICY IF EXISTS found_select ON found_reports;
 CREATE POLICY found_select ON found_reports FOR SELECT USING (is_staff());
+DROP POLICY IF EXISTS found_insert ON found_reports;
 CREATE POLICY found_insert ON found_reports FOR INSERT WITH CHECK (is_staff());
+DROP POLICY IF EXISTS found_update ON found_reports;
 CREATE POLICY found_update ON found_reports FOR UPDATE USING (is_staff());
+DROP POLICY IF EXISTS found_delete_restricted ON found_reports;
 CREATE POLICY found_delete_restricted ON found_reports FOR DELETE USING (
-  current_user_role() IN ('police', 'admin')
+  current_user_role()::text IN ('police', 'admin')
 );
 
 -- Potential Matches: staff only (human verification required)
+DROP POLICY IF EXISTS matches_staff_select ON potential_matches;
 CREATE POLICY matches_staff_select ON potential_matches FOR SELECT USING (is_staff());
+DROP POLICY IF EXISTS matches_staff_insert ON potential_matches;
 CREATE POLICY matches_staff_insert ON potential_matches FOR INSERT WITH CHECK (is_staff());
+DROP POLICY IF EXISTS matches_senior_update ON potential_matches;
 CREATE POLICY matches_senior_update ON potential_matches FOR UPDATE USING (is_senior_staff());
 
 -- Reunifications: staff + family owner read; senior staff execute
+DROP POLICY IF EXISTS reunifications_select ON reunifications;
 CREATE POLICY reunifications_select ON reunifications FOR SELECT USING (
   is_staff() OR EXISTS (SELECT 1 FROM families f WHERE f.id = family_id AND f.owner_user_id = auth.uid())
 );
+DROP POLICY IF EXISTS reunifications_staff_write ON reunifications;
 CREATE POLICY reunifications_staff_write ON reunifications FOR INSERT WITH CHECK (is_staff());
+DROP POLICY IF EXISTS reunifications_senior_update ON reunifications;
 CREATE POLICY reunifications_senior_update ON reunifications FOR UPDATE USING (is_senior_staff());
 
 -- Case Updates (Timeline)
+DROP POLICY IF EXISTS case_updates_select ON case_updates;
 CREATE POLICY case_updates_select ON case_updates FOR SELECT USING (
   is_staff() OR EXISTS (
     SELECT 1 FROM missing_reports m
@@ -705,31 +745,41 @@ CREATE POLICY case_updates_select ON case_updates FOR SELECT USING (
     WHERE m.id = missing_report_id AND f.owner_user_id = auth.uid()
   )
 );
+DROP POLICY IF EXISTS case_updates_insert ON case_updates;
 CREATE POLICY case_updates_insert ON case_updates FOR INSERT WITH CHECK (auth.uid() IS NOT NULL);
 
 -- Sync Queue & Devices: staff only
+DROP POLICY IF EXISTS sync_queue_staff ON sync_queue;
 CREATE POLICY sync_queue_staff ON sync_queue FOR ALL USING (is_staff());
+DROP POLICY IF EXISTS devices_staff ON devices;
 CREATE POLICY devices_staff ON devices FOR ALL USING (is_staff());
 
 -- Audit Logs: guardians can see logs for their own pilgrim/family; police/admin see all; immutable (no update/delete)
+DROP POLICY IF EXISTS audit_select ON audit_logs;
 CREATE POLICY audit_select ON audit_logs FOR SELECT USING (
-  current_user_role() IN ('police', 'admin')
+  current_user_role()::text IN ('police', 'admin')
   OR EXISTS (SELECT 1 FROM families f WHERE f.id = family_id AND f.owner_user_id = auth.uid())
   OR EXISTS (SELECT 1 FROM pilgrims p WHERE p.id = pilgrim_id AND p.owner_user_id = auth.uid())
 );
+DROP POLICY IF EXISTS audit_insert ON audit_logs;
 CREATE POLICY audit_insert ON audit_logs FOR INSERT WITH CHECK (auth.uid() IS NOT NULL);
 
 -- Notifications
+DROP POLICY IF EXISTS notifications_select ON notifications;
 CREATE POLICY notifications_select ON notifications FOR SELECT USING (
   recipient_user_id = auth.uid()
   OR is_staff()
   OR EXISTS (SELECT 1 FROM families f WHERE f.id = recipient_family_id AND f.owner_user_id = auth.uid())
 );
+DROP POLICY IF EXISTS notifications_insert ON notifications;
 CREATE POLICY notifications_insert ON notifications FOR INSERT WITH CHECK (auth.uid() IS NOT NULL);
 
 -- OTP Challenges: never directly readable by volunteers; handled via Edge Function or senior staff
+DROP POLICY IF EXISTS otp_senior_only ON otp_challenges;
 CREATE POLICY otp_senior_only ON otp_challenges FOR ALL USING (is_senior_staff());
 
 -- Lost Items: staff & authenticated users
+DROP POLICY IF EXISTS lost_items_read ON lost_items;
 CREATE POLICY lost_items_read ON lost_items FOR SELECT USING (auth.uid() IS NOT NULL);
+DROP POLICY IF EXISTS lost_items_staff_write ON lost_items;
 CREATE POLICY lost_items_staff_write ON lost_items FOR ALL USING (is_staff());

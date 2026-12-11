@@ -298,57 +298,75 @@ ALTER TABLE assistant_feedback ENABLE ROW LEVEL SECURITY;
 ALTER TABLE assistant_unanswered ENABLE ROW LEVEL SECURITY;
 
 -- Public reads: ONLY enabled languages, verified+unexpired knowledge, sources, and facilities
+DROP POLICY IF EXISTS lang_public_read ON supported_languages;
 CREATE POLICY lang_public_read ON supported_languages
   FOR SELECT USING (enabled = true);
+DROP POLICY IF EXISTS lang_admin_all ON supported_languages;
 CREATE POLICY lang_admin_all ON supported_languages
-  FOR ALL USING (current_user_role() = 'admin');
+  FOR ALL USING (current_user_role()::text = 'admin');
 
+DROP POLICY IF EXISTS sources_public_read ON official_information_sources;
 CREATE POLICY sources_public_read ON official_information_sources
   FOR SELECT USING (true);
+DROP POLICY IF EXISTS sources_admin_all ON official_information_sources;
 CREATE POLICY sources_admin_all ON official_information_sources
-  FOR ALL USING (current_user_role() = 'admin');
+  FOR ALL USING (current_user_role()::text = 'admin');
 
+DROP POLICY IF EXISTS knowledge_public_verified_read ON knowledge_documents;
 CREATE POLICY knowledge_public_verified_read ON knowledge_documents
   FOR SELECT USING (
     (status = 'verified' AND (valid_until IS NULL OR valid_until > now()))
-    OR current_user_role() IN ('admin', 'police')
+    OR current_user_role()::text IN ('admin', 'police')
   );
+DROP POLICY IF EXISTS knowledge_admin_all ON knowledge_documents;
 CREATE POLICY knowledge_admin_all ON knowledge_documents
-  FOR ALL USING (current_user_role() = 'admin');
+  FOR ALL USING (current_user_role()::text = 'admin');
 
+DROP POLICY IF EXISTS facilities_public_read ON pilgrim_facilities;
 CREATE POLICY facilities_public_read ON pilgrim_facilities
   FOR SELECT USING (true);
+DROP POLICY IF EXISTS facilities_admin_all ON pilgrim_facilities;
 CREATE POLICY facilities_admin_all ON pilgrim_facilities
-  FOR ALL USING (current_user_role() = 'admin');
+  FOR ALL USING (current_user_role()::text = 'admin');
 
+DROP POLICY IF EXISTS facility_status_public_read ON facility_operating_status;
 CREATE POLICY facility_status_public_read ON facility_operating_status
   FOR SELECT USING (
     valid_until IS NULL OR valid_until > now() OR is_staff()
   );
+DROP POLICY IF EXISTS facility_status_staff_write ON facility_operating_status;
 CREATE POLICY facility_status_staff_write ON facility_operating_status
-  FOR ALL USING (current_user_role() IN ('helpdesk', 'admin', 'police'));
+  FOR ALL USING (current_user_role()::text IN ('helpdesk', 'admin', 'police'));
 
 -- Conversations & messages: Edge Functions use service role; staff/police/admin can view
 -- Anonymous users cannot browse other users' conversations directly
+DROP POLICY IF EXISTS asst_conv_staff_read ON assistant_conversations;
 CREATE POLICY asst_conv_staff_read ON assistant_conversations
   FOR SELECT USING (is_staff());
+DROP POLICY IF EXISTS asst_msg_staff_read ON assistant_messages;
 CREATE POLICY asst_msg_staff_read ON assistant_messages
   FOR SELECT USING (is_staff());
 
 -- Escalations: volunteers/helpdesk/police/admin see and claim/resolve queue
+DROP POLICY IF EXISTS asst_esc_staff_read ON assistant_escalations;
 CREATE POLICY asst_esc_staff_read ON assistant_escalations
   FOR SELECT USING (is_staff());
+DROP POLICY IF EXISTS asst_esc_staff_update ON assistant_escalations;
 CREATE POLICY asst_esc_staff_update ON assistant_escalations
-  FOR UPDATE USING (current_user_role() IN ('volunteer', 'helpdesk', 'police', 'admin'));
+  FOR UPDATE USING (current_user_role()::text IN ('volunteer', 'helpdesk', 'police', 'admin'));
 
 -- Feedback: anyone can insert feedback for a message; staff/police/admin can read
+DROP POLICY IF EXISTS asst_feedback_insert ON assistant_feedback;
 CREATE POLICY asst_feedback_insert ON assistant_feedback
   FOR INSERT WITH CHECK (true);
+DROP POLICY IF EXISTS asst_feedback_staff_read ON assistant_feedback;
 CREATE POLICY asst_feedback_staff_read ON assistant_feedback
   FOR SELECT USING (is_staff());
 
 -- Unanswered questions (Knowledge gaps): admin manages; police read-only analytics
+DROP POLICY IF EXISTS asst_unanswered_read ON assistant_unanswered;
 CREATE POLICY asst_unanswered_read ON assistant_unanswered
-  FOR SELECT USING (current_user_role() IN ('admin', 'police', 'helpdesk'));
+  FOR SELECT USING (current_user_role()::text IN ('admin', 'police', 'helpdesk'));
+DROP POLICY IF EXISTS asst_unanswered_admin_write ON assistant_unanswered;
 CREATE POLICY asst_unanswered_admin_write ON assistant_unanswered
-  FOR ALL USING (current_user_role() = 'admin');
+  FOR ALL USING (current_user_role()::text = 'admin');

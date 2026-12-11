@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useTranslation } from 'react-i18next';
 import { offlineDb } from '@/lib/db/dexie';
@@ -36,6 +36,17 @@ import type {
 import { ASSISTANT_ENABLED } from '@/lib/assistant/config';
 import { syncAssistantOfflinePack } from '@/lib/assistant/client';
 import type { OfflineFaqEntry, PilgrimFacility } from '@/types/assistant';
+import { FAMILY_QR_V2, FOLLOWUP_ENABLED, GPS_CROWD_ENABLED, I18N_V2 } from '@/lib/addons/config';
+import { fetchAddonsBootstrap, flushGpsOutbox } from '@/lib/addons/client';
+import type {
+  CaseQrVerification,
+  CrowdCell,
+  CrowdZoneFusionStat,
+  FamilyQrToken,
+  FollowupSchedule,
+  QrScanHistoryEntry,
+  TranslationReviewEntry,
+} from '@/types/addons';
 
 export interface ToastMessage {
   id: string;
@@ -85,8 +96,16 @@ interface SangamContextValue {
   outbox: OutboxItem[];
   offlineFaqs: OfflineFaqEntry[];
   facilities: PilgrimFacility[];
+  familyQrTokens: FamilyQrToken[];
+  qrScanHistory: QrScanHistoryEntry[];
+  followupSchedules: FollowupSchedule[];
+  caseQrVerifications: CaseQrVerification[];
+  crowdCells: CrowdCell[];
+  crowdZoneStats: CrowdZoneFusionStat[];
+  translationReviews: TranslationReviewEntry[];
   activePoleCode: string;
   setActivePoleCode: (poleCode: string) => void;
+  helpdeskCrowdStatus: Record<string, 'open' | 'crowded' | 'closed'>;
   publicStats: {
     registered_count: number;
     active_cases_count: number;
@@ -107,6 +126,7 @@ export function SangamProvider({ children }: { children: React.ReactNode }) {
   });
   const [demoUsers, setDemoUsers] = useState<AuthUser[]>([]);
   const [loading, setLoading] = useState(true);
+  const initialLoadRef = useRef(true);
   const [browserOnline, setBrowserOnline] = useState(() => navigator.onLine);
   const [simulatedOffline, setSimulatedOffline] = useState(false);
   const [language, setLangState] = useState<LanguageCode>(() => (localStorage.getItem('sangam_lang') as LanguageCode) || 'en');
@@ -119,6 +139,14 @@ export function SangamProvider({ children }: { children: React.ReactNode }) {
     registered_count: 0,
     active_cases_count: 0,
     reunited_count: 0,
+  });
+  const [helpdeskCrowdStatus, setHelpdeskCrowdStatus] = useState<Record<string, 'open' | 'crowded' | 'closed'>>(() => {
+    try {
+      const saved = localStorage.getItem('sangam_helpdesk_crowd_status');
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
+    }
   });
 
   const isOffline = !browserOnline || simulatedOffline;
@@ -165,6 +193,13 @@ export function SangamProvider({ children }: { children: React.ReactNode }) {
   const outbox = useLiveQuery(() => offlineDb.outbox.toArray(), [], []) ?? [];
   const offlineFaqs = useLiveQuery(() => offlineDb.offline_faqs.toArray(), [], []) ?? [];
   const facilities = useLiveQuery(() => offlineDb.pilgrim_facilities.toArray(), [], []) ?? [];
+  const familyQrTokens = useLiveQuery(() => offlineDb.family_qr_tokens.toArray(), [], []) ?? [];
+  const qrScanHistory = useLiveQuery(() => offlineDb.qr_scan_history.orderBy('ts').reverse().toArray(), [], []) ?? [];
+  const followupSchedules = useLiveQuery(() => offlineDb.followup_schedules.toArray(), [], []) ?? [];
+  const crowdCells = useLiveQuery(() => offlineDb.crowd_cells.toArray(), [], []) ?? [];
+  const [caseQrVerifications, setCaseQrVerifications] = useState<CaseQrVerification[]>([]);
+  const [crowdZoneStats, setCrowdZoneStats] = useState<CrowdZoneFusionStat[]>([]);
+  const [translationReviews, setTranslationReviews] = useState<TranslationReviewEntry[]>([]);
 
   const setActivePoleCode = useCallback((poleCode: string) => {
     setActivePoleCodeState(poleCode);
@@ -173,16 +208,26 @@ export function SangamProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const refreshData = useCallback(async () => {
-    setLoading(true);
+    if (initialLoadRef.current) setLoading(true);
     try {
       const payload = await syncBootstrapToDexie(user, simulatedOffline);
       if (payload.stats) {
         setPublicStats(payload.stats);
       }
+      if (payload.helpdesk_crowd_status) {
+        setHelpdeskCrowdStatus(payload.helpdesk_crowd_status);
+      }
       if (ASSISTANT_ENABLED) {
         await syncAssistantOfflinePack(simulatedOffline);
       }
+      if (FAMILY_QR_V2 || FOLLOWUP_ENABLED || GPS_CROWD_ENABLED || I18N_V2) {
+        const addons = await fetchAddonsBootstrap(user?.id, simulatedOffline);
+        setCaseQrVerifications(addons.case_qr_verifications || []);
+        setCrowdZoneStats(addons.crowd_zone_stats || []);
+        setTranslationReviews(addons.i18n_translation_reviews || []);
+      }
     } finally {
+      initialLoadRef.current = false;
       setLoading(false);
     }
   }, [user, simulatedOffline]);
@@ -191,6 +236,9 @@ export function SangamProvider({ children }: { children: React.ReactNode }) {
     if (!user || isOffline) return;
     try {
       const { syncedCount, conflictCount } = await flushOutbox(user, simulatedOffline);
+      if (GPS_CROWD_ENABLED) {
+        await flushGpsOutbox(simulatedOffline).catch(() => 0);
+      }
       await syncBootstrapToDexie(user, simulatedOffline);
       if (syncedCount > 0 || conflictCount > 0) {
         addToast(
@@ -260,6 +308,9 @@ export function SangamProvider({ children }: { children: React.ReactNode }) {
         offlineDb.case_updates.clear(),
         offlineDb.audit_logs.clear(),
         offlineDb.notifications.clear(),
+        offlineDb.family_qr_tokens.clear(),
+        offlineDb.qr_scan_history.clear(),
+        offlineDb.followup_schedules.clear(),
       ]);
       localStorage.setItem('sangam_user', JSON.stringify(loggedIn));
       setUser(loggedIn);
@@ -518,8 +569,16 @@ export function SangamProvider({ children }: { children: React.ReactNode }) {
         outbox,
         offlineFaqs,
         facilities,
+        familyQrTokens,
+        qrScanHistory,
+        followupSchedules,
+        caseQrVerifications,
+        crowdCells,
+        crowdZoneStats,
+        translationReviews,
         activePoleCode,
         setActivePoleCode,
+        helpdeskCrowdStatus,
         publicStats,
         createMissingReport,
         createFoundReport,

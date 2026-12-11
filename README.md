@@ -105,3 +105,26 @@ Controlled by `INTEL_ENABLED`, `CROWD_ENABLED`, `TRAFFIC_ENABLED`, `AMBULANCE_EN
 - **Known Limitations / Pending External Dependencies**:
   - Live camera RTSP feeds and real laptop YOLOv8n inference depend on starting the local `/edge` Python service with `ultralytics` and video/RTSP input; when unavailable, UI and `/edge` explicitly display `unavailable` / `not evaluated` without fabricating outputs.
   - OSRM external routing requires a live `OSRM_URL` reachable from the backend; local road-graph Dijkstra fallback handles routing deterministically offline/locally.
+
+---
+
+## SANGAM Add-On Pack (4 Features)
+Controlled by `FAMILY_QR_V2`, `FOLLOWUP_ENABLED`, `GPS_CROWD_ENABLED`, `I18N_V2` (`VITE_*` equivalents for frontend). When `false`, SANGAM behaves identically to its base release.
+
+1. **Unified Family Registration QR (`FAMILY_QR_V2`)**: Single Ed25519-signed opaque family QR (`SANGAMF1:...`) alongside per-member wristband tokens, PNG/PDF/Print/Save-to-Device options, role-limited helpdesk lookup, authorized member add/remove, guardian OTP lost-QR recovery with revocation, `qr_scan_history` access log, and verification rate-limiting.
+2. **Automated Follow-Up & QR Reunification Verification (`FOLLOWUP_ENABLED`)**: Schedules `followup_schedule` (`due_at = reported_at + FOLLOWUP_FIRST_DELAY_MINUTES`), sends idempotent multilingual prompts (`in_app` + clearly labelled `whatsapp_sim`/`sms_sim` when credentials are omitted), enforces `YES -> verifying (PENDING_VERIFICATION)` / `NO -> missing (OPEN)` / `unanswered -> retry & escalate`, rejects replayed response links, verifies dual-member or family QR proximity (`POSSIBLY TOGETHER - VERIFY` / `NOT YET VERIFIED` / `INSUFFICIENT DATA` across scan-location and optional consented device-location), and feeds the Reunification Audit Dashboard with CSV/PDF export.
+3. **GPS Crowd Distribution & Density Map (`GPS_CROWD_ENABLED`)**: Explicit voluntary visitor consent with 1-tap withdrawal and page-hidden pause, anonymous rotating session hashes (no PII in `location_observations`, 24h auto-purge), `h3-js` resolution-9 hexagonal binning with accuracy filtering (`GPS_MIN_ACCURACY_METERS`), time-decay + EMA smoothing, privacy K-suppression (`CROWD_K_THRESHOLD=5`), viewport-limited Leaflet H3 layer with historical time slider, and 4 separate per-zone counts (CCTV, GPS devices, Registrations, Fused estimate when fresh).
+4. **Natural, Context-Aware Multilingual Support (`I18N_V2`)**: 6 languages (`en`, `te`, `hi`, `ta`, `kn`, `or`) across 12 `i18next` namespaces under `src/i18n/locales/`, Noto Sans fonts, ICU plurals, form-state-preserving live switching, Admin Translation Review screen (`needs_review` vs `reviewed`, CSV/JSON export/import), and CI check `npm run i18n:check`.
+
+### Add-On Pack Migrations, Edge Functions & Scheduler Setup
+- Apply `supabase/migrations/0004_addon_pack_schema.sql` and `supabase/seed_addons.sql`.
+- Deploy Edge Functions: `family-qr`, `followup-worker`, `followup-respond`, `gps-ingest`, `gps-aggregate`.
+- Schedule `followup-worker` (every minute), `gps-aggregate` (every 5 minutes), and `purge_expired_location_observations()` (hourly) via Supabase `pg_cron` (templates included in `supabase/seed_addons.sql`).
+- Clearly labelled simulated channels when `WHATSAPP_*` / `SMS_GATEWAY_*` env vars are absent: `whatsapp_sim` and `sms_sim` delivery notifications.
+
+### Add-On Pack Quick Verification & Demo Script
+```bash
+npm run i18n:check
+npm test
+npm run build
+```

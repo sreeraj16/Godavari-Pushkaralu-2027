@@ -9,7 +9,7 @@ const corsHeaders = {
 const ASSISTANT_ENABLED = Deno.env.get('ASSISTANT_ENABLED') !== 'false';
 const GEMINI_API_KEY = Deno.env.get('GEMINI_API_KEY') || '';
 const EMBEDDING_MODEL = Deno.env.get('EMBEDDING_MODEL') || 'text-embedding-004';
-const GEMINI_MODEL = Deno.env.get('GEMINI_MODEL') || 'gemini-2.5-flash';
+const GEMINI_MODEL = Deno.env.get('GEMINI_MODEL') || 'gemini-3.5-flash-lite';
 const CONFIDENCE_THRESHOLD = Number(Deno.env.get('CONFIDENCE_THRESHOLD') || '0.62');
 const EMERGENCY_NUMBERS = (Deno.env.get('EMERGENCY_NUMBERS') || '112,108,100,1098')
   .split(',')

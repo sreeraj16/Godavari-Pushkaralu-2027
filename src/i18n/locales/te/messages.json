@@ -1,0 +1,78 @@
+{
+  "common": {
+    "appName": "సంగమ (SANGAMA)",
+    "loading": "లోడ్ అవుతోంది...",
+    "save": "సేవ్ చేయండి",
+    "cancel": "రద్దు చేయండి",
+    "confirm": "నిర్ధారించండి",
+    "yes": "అవును",
+    "no": "లేదు",
+    "offlineNotice": "ఇప్పుడు ఇంటర్నెట్ లేదు. మీ వివరాలు ఫోన్‌లో సురక్షితంగా భద్రపరచబడ్డాయి.",
+    "memberCount_one": "{{count}} కుటుంబ సభ్యుడు",
+    "memberCount_other": "{{count}} కుటుంబ సభ్యులు"
+  },
+  "registration": {
+    "title": "కుటుంబ భద్రతా నమోదు",
+    "submitButton": "కుటుంబాన్ని నమోదు చేసి QR ఇవ్వండి",
+    "consentPrompt": "తప్పిపోయిన వారిని వెతకడానికి మాత్రమే {{expiryDate}} వరకు ఈ వివరాలు భద్రపరచడానికి నా అంగీకారం ఉంది.",
+    "addMember": "సభ్యుడిని జోడించండి",
+    "removeMember": "తొలగించండి"
+  },
+  "familyQr": {
+    "regSuccess": "కుటుంబ నమోదు విజయవంతమైంది",
+    "qrReady": "మీ కుటుంబ కార్డు సిద్ధంగా ఉంది",
+    "downloadPng": "PNG డౌన్‌లోడ్",
+    "downloadPdf": "పాస్ PDF డౌన్‌లోడ్",
+    "print": "ప్రింట్ చేయండి",
+    "saveDevice": "ఫోన్‌లో సేవ్ చేయండి",
+    "recoverTitle": "పోయిన QR పునరుద్ధరణ",
+    "scanHistoryTitle": "QR స్కాన్ వివరాలు"
+  },
+  "missing": {
+    "reportedNotice": "ఒక కుటుంబ సభ్యుడు తప్పిపోయినట్లు నమోదైంది",
+    "reportButton": "తప్పిపోయినట్లు ఫిర్యాదు చేయండి",
+    "stayCalmGuidance": "ప్రశాంతంగా సమీప సహాయ కేంద్రం వద్ద ఉండండి. వాలంటీర్లు వెతుకుతున్నారు."
+  },
+  "reunification": {
+    "followupQuestion": "మీ కుటుంబ సభ్యుడితో మీరు మళ్ళీ కలిశారా?",
+    "stillInvestigating": "మీ కేసు పై ఇంకా విచారణ కొనసాగుతోంది",
+    "resolvedSuccess": "మీ కేసు విజయవంతంగా పరిష్కరించబడింది",
+    "yesButton": "అవును, మేము కలిశాము",
+    "noButton": "లేదు, ఇంకా లేదు",
+    "verifyQrTitle": "కలయిక నిర్ధారణకు రెండు QRలు స్కాన్ చేయండి"
+  },
+  "crowd": {
+    "heavyCrowdMovement": "ఈ ప్రాంతంలో జనసమూహం ఎక్కువగా ఉంది",
+    "consentToggle": "ఘాట్ల భద్రత కోసం అజ్ఞాత లొకేషన్ పంచుకోండి",
+    "sharingOn": "షేరింగ్ ఆన్‌లో ఉంది",
+    "withdrawButton": "షేరింగ్ ఆపండి",
+    "suppressedNotice": "గోప్యత కోసం K={{k}} కంటే తక్కువ పరికరాల వివరాలు దాచబడ్డాయి"
+  },
+  "emergency": {
+    "nearbyEmergency": "సమీపంలో అత్యవసర పరిస్థితి నమోదైంది",
+    "callHelpline": "వెంటనే 112 లేదా 108 కి కాల్ చేయండి"
+  },
+  "ambulance": {
+    "dispatchTitle": "అంబులెన్స్ సమన్వయం",
+    "approveDispatch": "అంబులెన్స్ పంపడానికి అనుమతి ఇవ్వండి"
+  },
+  "traffic": {
+    "statusTitle": "రహదారి మరియు ట్రాఫిక్ సమాచారం",
+    "diversionNotice": "దయచేసి ట్రాఫిక్ పోలీసుల దారి మళ్లింపు సూచనలను పాటించండి"
+  },
+  "helpdesk": {
+    "moveToHelpdesk": "దయచేసి కేటాయించిన సహాయ కేంద్రం వైపు వెళ్ళండి",
+    "scanButton": "కుటుంబ లేదా సభ్యుని QR స్కాన్ చేయండి"
+  },
+  "dashboard": {
+    "controlRoomTitle": "నియంత్రణ గది",
+    "auditTitle": "కలయిక ఆడిట్ వివరాలు"
+  },
+  "settings": {
+    "languageLabel": "భాష ఎంచుకోండి",
+    "largeText": "పెద్ద అక్షరాలు",
+    "highContrast": "అధిక కాంట్రాస్ట్",
+    "voiceReadAloud": "బిగ్గరగా చదవండి",
+    "voiceUnavailable": "ఈ భాషలో వాయిస్ అందుబాటులో లేదు; టెక్స్ట్ సూచనలు చూడండి."
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "vite",
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist",
+  "build": {
+    "env": {
+      "VITE_DEMO_MODE": "true",
+      "VITE_ASSISTANT_ENABLED": "true",
+      "VITE_INTEL_ENABLED": "true",
+      "VITE_CROWD_ENABLED": "true",
+      "VITE_TRAFFIC_ENABLED": "true",
+      "VITE_AMBULANCE_ENABLED": "true",
+      "VITE_FAMILY_QR_V2": "true",
+      "VITE_FOLLOWUP_ENABLED": "true",
+      "VITE_GPS_CROWD_ENABLED": "true",
+      "VITE_I18N_V2": "true"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
+  ]
+}

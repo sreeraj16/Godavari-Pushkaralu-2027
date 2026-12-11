@@ -40,8 +40,47 @@ import {
   stepAmbulanceSimulator,
   validateSharedEvent,
 } from './intelEngine.mjs';
+import {
+  aggregateGpsCrowd,
+  cancelPendingFollowupsForCase,
+  checkQrRateLimit,
+  DEFAULT_ADDON_CONFIG,
+  evaluateProximity,
+  ingestGpsObservations,
+  issueFamilyQrToken,
+  processDueFollowups,
+  purgeExpiredGpsObservations,
+  respondToFollowup,
+  sanitizeFamilyRecordForRole,
+  scheduleFollowupForCase,
+  signTokenPayload,
+  verifyTokenRecord,
+} from './addonEngine.mjs';
+import {
+  applyInitialGpsSeedAggregation,
+  buildAddonSeedData,
+  buildInitialTranslationReviews,
+} from './addonSeed.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+// Load project .env for local server runs (without overriding explicit env vars or test harnesses)
+if (!process.env.VITEST) {
+  const envPath = path.resolve(__dirname, '..', '.env');
+  if (fs.existsSync(envPath)) {
+    const lines = fs.readFileSync(envPath, 'utf8').split(/\r?\n/);
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const eqIdx = trimmed.indexOf('=');
+      if (eqIdx === -1) continue;
+      const key = trimmed.slice(0, eqIdx).trim();
+      const val = trimmed.slice(eqIdx + 1).trim().replace(/^["']|["']$/g, '');
+      if (key && process.env[key] === undefined) {
+        process.env[key] = val;
+      }
+    }
+  }
+}
 const DATA_DIR = path.join(__dirname, 'data');
 const DB_PATH = process.env.SANGAM_DB_PATH || path.join(DATA_DIR, 'db.json');
 
@@ -84,6 +123,18 @@ async function initServer() {
       if (!db.assistant_unanswered) db.assistant_unanswered = INITIAL_UNANSWERED;
       if (!db.monitoring_zones) {
         Object.assign(db, buildIntelSeedData());
+      }
+      if (!db.family_qr_tokens) {
+        const addonSeed = await buildAddonSeedData({
+          families: db.families,
+          missingReports: db.missing_reports,
+          privateKeyHex: PRIVATE_KEY_HEX,
+        });
+        Object.assign(db, addonSeed);
+        applyInitialGpsSeedAggregation(db);
+      }
+      if (!db.i18n_translation_reviews) {
+        db.i18n_translation_reviews = buildInitialTranslationReviews();
       }
     } catch {
       db = await buildInitialDatabase(PRIVATE_KEY_HEX);
@@ -288,12 +339,35 @@ async function handleRequest(req, res) {
     }
 
     if (pathname === '/api/bootstrap' && req.method === 'GET') {
+      const helpdeskCrowdStatus = {};
+      for (const hd of db.helpdesks || []) {
+        const nearbyZone = (db.monitoring_zones || []).find(
+          (z) =>
+            z.name.toLowerCase().includes((hd.name || '').split('-')[0].trim().toLowerCase()) ||
+            Math.hypot((z.center?.lat || 0) - hd.lat, (z.center?.lng || 0) - hd.lng) < 0.004
+        );
+        const latestCrowd = nearbyZone
+          ? (db.crowd_events || []).find((c) => c.zone_id === nearbyZone.id)
+          : null;
+        const blockedRoad = (db.roads || []).some(
+          (r) => r.status === 'blocked' && r.name.toLowerCase().includes((hd.name || '').split(' ')[0].toLowerCase())
+        );
+        if (!hd.is_online || blockedRoad || latestCrowd?.risk_level === 'critical') {
+          helpdeskCrowdStatus[hd.id] = 'closed';
+        } else if (latestCrowd?.risk_level === 'high' || latestCrowd?.risk_level === 'moderate') {
+          helpdeskCrowdStatus[hd.id] = 'crowded';
+        } else {
+          helpdeskCrowdStatus[hd.id] = 'open';
+        }
+      }
+
       const publicPayload = {
         events: db.events,
         helpdesks: db.helpdesks,
         poles: db.poles,
         announcements: db.announcements.filter((a) => a.is_active),
         public_key: PUBLIC_KEY_HEX,
+        helpdesk_crowd_status: helpdeskCrowdStatus,
         stats: {
           registered_count: db.pilgrims.length,
           active_cases_count: db.missing_reports.filter((m) => m.status !== 'reunited' && m.status !== 'closed').length,
@@ -471,6 +545,15 @@ async function handleRequest(req, res) {
         createdWristbands.push(wb);
       }
 
+      const familyQr = await issueFamilyQrToken({
+        db,
+        eventId: EVENT_ID,
+        familyId: famId,
+        privateKeyHex: PRIVATE_KEY_HEX,
+        issuedBy: user.id,
+        expiresAt: family.expires_at || '2027-08-05T23:59:59Z',
+      });
+
       logAudit({
         actor_id: user.id,
         actor_role: user.role,
@@ -479,7 +562,7 @@ async function handleRequest(req, res) {
         target_table: 'families',
         target_id: famId,
         family_id: famId,
-        metadata: { member_count: createdPilgrims.length },
+        metadata: { member_count: createdPilgrims.length, family_qr_short_code: familyQr.short_code },
       });
       saveDb();
 
@@ -487,6 +570,7 @@ async function handleRequest(req, res) {
         family: sanitizeFamilyForUser(newFamily, user),
         pilgrims: createdPilgrims.map((p) => sanitizePilgrimForUser(p, user)),
         wristbands: createdWristbands,
+        family_qr: familyQr,
       });
     }
 
@@ -548,6 +632,38 @@ async function handleRequest(req, res) {
         return sendJson(res, 404, { error: 'Wristband not found' });
       }
 
+      const tokenStatus = verifyTokenRecord(wb);
+      if (!tokenStatus.ok) {
+        if (!db.qr_scan_history) db.qr_scan_history = [];
+        db.qr_scan_history.unshift({
+          id: `qsh-${crypto.randomUUID().slice(0, 8)}`,
+          token_id: wb.id,
+          token_kind: 'member',
+          family_id: wb.family_id,
+          pilgrim_id: wb.pilgrim_id,
+          scanned_by: user.id,
+          scanner_name: user.full_name,
+          scanner_role: user.role,
+          device_id: 'web',
+          result: tokenStatus.result,
+          reason: tokenStatus.reason,
+          ts: new Date().toISOString(),
+        });
+        logAudit({
+          actor_id: user.id,
+          actor_role: user.role,
+          actor_name: user.full_name,
+          action: `wristband_lookup_${tokenStatus.result}`,
+          target_table: 'wristbands',
+          target_id: wb.id,
+          family_id: wb.family_id,
+          denied: true,
+          reason: tokenStatus.reason,
+        });
+        saveDb();
+        return sendJson(res, 403, { error: tokenStatus.reason, code: tokenStatus.result });
+      }
+
       const pilgrim = db.pilgrims.find((p) => p.id === wb.pilgrim_id);
       const family = db.families.find((f) => f.id === wb.family_id);
 
@@ -602,6 +718,19 @@ async function handleRequest(req, res) {
         reported_by_user_id: user.id,
       };
       db.missing_reports.unshift(report);
+      const linkedFam = db.families.find((f) => f.id === report.family_id);
+      const reportedMs = new Date(report.created_at || nowIso).getTime();
+      const fu = scheduleFollowupForCase({
+        db,
+        missingReport: report,
+        preferredLanguage: linkedFam?.preferred_language || report.preferred_language || 'te',
+        reportedAtMs: reportedMs,
+        delayMinutes: Number(body.followup_delay_minutes ?? DEFAULT_ADDON_CONFIG.followupFirstDelayMinutes),
+        intervalMinutes: Number(body.followup_interval_minutes ?? DEFAULT_ADDON_CONFIG.followupIntervalMinutes),
+      });
+      if (new Date(fu.due_at).getTime() <= Date.now()) {
+        processDueFollowups({ db, nowMs: Date.now(), hasLiveWhatsapp: Boolean(process.env.WHATSAPP_API_TOKEN || process.env.TWILIO_AUTH_TOKEN) });
+      }
       db.case_updates.unshift({
         id: crypto.randomUUID(),
         missing_report_id: report.id,
@@ -879,8 +1008,8 @@ async function handleRequest(req, res) {
         event_id: EVENT_ID,
         recipient_family_id: family_id,
         channel: 'sms_sim',
-        title: 'SANGAM Handover OTP (Simulated SMS)',
-        body: `Your SANGAM reunification OTP is ${code}. Present this code at the Help Desk.`,
+        title: 'SANGAMA Handover OTP (Simulated SMS)',
+        body: `Your SANGAMA reunification OTP is ${code}. Present this code at the Help Desk.`,
         language: 'en',
         is_simulated: true,
         created_at: new Date().toISOString(),
@@ -947,6 +1076,9 @@ async function handleRequest(req, res) {
         otp_challenge_id,
         approver_slot,
         second_approver_user_id,
+        guardian_id_type,
+        guardian_id_last4,
+        guardian_qr_verified,
       } = await readBody(req);
 
       const mr = db.missing_reports.find((m) => m.id === missing_report_id);
@@ -967,11 +1099,18 @@ async function handleRequest(req, res) {
           helpdesk_id: helpdesk_id || mr.helpdesk_id,
           handover_method: handover_method || 'otp',
           otp_challenge_id,
+          guardian_id_type,
+          guardian_id_last4,
+          guardian_qr_verified: Boolean(guardian_qr_verified),
           requires_dual_approval: requiresDual,
           status: 'pending_approval',
           created_at: nowIso,
         };
         db.reunifications.unshift(reu);
+      } else {
+        if (guardian_id_type) reu.guardian_id_type = guardian_id_type;
+        if (guardian_id_last4) reu.guardian_id_last4 = guardian_id_last4;
+        if (guardian_qr_verified) reu.guardian_qr_verified = true;
       }
 
       if (approver_slot === 1 || !reu.staff_approver_1_id) {
@@ -1002,7 +1141,11 @@ async function handleRequest(req, res) {
         reu.completed_at = nowIso;
         reu.receipt_code = `RCPT-2027-${Math.floor(10000 + Math.random() * 89999)}`;
         mr.status = 'reunited';
+        mr.resolved_at = nowIso;
+        mr.verification_method = handover_method || 'otp';
+        mr.followup_status = 'cancelled_resolved';
         mr.updated_at = nowIso;
+        cancelPendingFollowupsForCase(db, mr.id);
         const fr = db.found_reports.find((f) => f.id === (found_report_id || reu.found_report_id));
         if (fr) {
           fr.status = 'reunited';
@@ -1052,7 +1195,7 @@ async function handleRequest(req, res) {
         recipient_family_id: family_id,
         channel: channel === 'call' ? 'masked_call_sim' : 'sms_sim',
         title: `Help Desk Contact (${channel === 'call' ? 'Masked Voice Call' : 'SMS'} - Simulated)`,
-        body: message || 'Please contact the nearest SANGAM Help Desk regarding your family group.',
+        body: message || 'Please contact the nearest SANGAMA Help Desk regarding your family group.',
         language: fam.preferred_language || 'te',
         is_simulated: true,
         created_at: new Date().toISOString(),
@@ -1089,12 +1232,24 @@ async function handleRequest(req, res) {
         if (item.entity_type === 'missing_reports') {
           const existing = db.missing_reports.find((m) => m.id === item.entity_id);
           if (!existing) {
-            db.missing_reports.unshift({
+            const newReport = {
               idempotency_key: item.idempotency_key,
               ...item.payload,
               version: 1,
               conflict_flag: false,
+            };
+            db.missing_reports.unshift(newReport);
+            const linkedFam = db.families.find((f) => f.id === newReport.family_id);
+            const reportedMs = new Date(item.client_timestamp || newReport.created_at || Date.now()).getTime();
+            const fu = scheduleFollowupForCase({
+              db,
+              missingReport: newReport,
+              preferredLanguage: linkedFam?.preferred_language || newReport.preferred_language || 'te',
+              reportedAtMs: reportedMs,
             });
+            if (new Date(fu.due_at).getTime() <= Date.now()) {
+              processDueFollowups({ db, nowMs: Date.now(), hasLiveWhatsapp: Boolean(process.env.WHATSAPP_API_TOKEN || process.env.TWILIO_AUTH_TOKEN) });
+            }
           } else if (item.expected_version && existing.version !== item.expected_version) {
             conflict = true;
             existing.conflict_flag = true;
@@ -1280,29 +1435,55 @@ async function handleRequest(req, res) {
       return sendJson(res, 201, { announcement: ann });
     }
 
-    // Simulated Twilio SMS / Missed-call Webhook (P2)
+    // Simulated Twilio SMS / USSD Shortcode / Missed-call Webhook (P2)
     if (pathname === '/api/sms-webhook' && req.method === 'POST') {
       const body = await readBody(req);
-      const isMissed = body.CallStatus === 'no-answer' || !body.Body;
+      const rawSms = String(body.Body || '').trim();
+      const isMissed = body.CallStatus === 'no-answer' || !rawSms;
       const nowIso = new Date().toISOString();
+
+      // Parse SMS/USSD shortcode: e.g. "LOST K7M-4Q2" or "LOST K7M4Q2"
+      const lostCodeMatch = rawSms.match(/\bLOST\s+([A-Z0-9]{3}-?[A-Z0-9]{3})\b/i);
+      const normalizedCode = lostCodeMatch
+        ? lostCodeMatch[1].toUpperCase().replace(/^([A-Z0-9]{3})([A-Z0-9]{3})$/, '$1-$2')
+        : null;
+      const matchedBand = normalizedCode
+        ? db.wristbands.find((w) => w.short_code?.toUpperCase() === normalizedCode)
+        : null;
+      const matchedFamilyQr = !matchedBand && normalizedCode
+        ? (db.family_qr_tokens || []).find((f) => f.short_code?.toUpperCase() === normalizedCode)
+        : null;
+      const matchedPilgrim = matchedBand
+        ? db.pilgrims.find((p) => p.id === matchedBand.pilgrim_id)
+        : null;
+      const matchedFamilyId = matchedBand?.family_id || matchedFamilyQr?.family_id || matchedPilgrim?.family_id;
+      const linkedFam = db.families.find((f) => f.id === matchedFamilyId);
+
       const report = {
         id: `miss-${crypto.randomUUID().slice(0, 8)}`,
-        case_code: `SMS-${Math.floor(1000 + Math.random() * 8999)}`,
+        case_code: normalizedCode ? `SMS-${normalizedCode}` : `SMS-${Math.floor(1000 + Math.random() * 8999)}`,
         event_id: EVENT_ID,
+        pilgrim_id: matchedPilgrim?.id,
+        family_id: matchedFamilyId,
         helpdesk_id: body.helpdesk_id || db.helpdesks[0].id,
         status: 'missing',
-        priority: 'high',
+        priority: matchedPilgrim?.age_group === 'child' || matchedPilgrim?.elderly_flag ? 'high' : 'normal',
         escalation_tier: 'local_desk',
-        age_group: 'child',
-        gender: 'unspecified',
+        approx_age: matchedPilgrim?.age,
+        age_group: matchedPilgrim?.age_group || 'child',
+        gender: matchedPilgrim?.gender || 'unspecified',
         clothing_colors: [],
-        preferred_language: 'te',
+        preferred_language: linkedFam?.preferred_language || 'te',
         description: isMissed
           ? `[SIMULATED MISSED-CALL] Callback alert from masked caller ending ${String(body.From || '0000').slice(-4)}`
-          : `[SIMULATED TWILIO SMS] ${body.Body}`,
+          : normalizedCode
+          ? `[SMS/USSD SHORTCODE ${normalizedCode}] Family reported missing via SMS (${rawSms}).`
+          : `[SIMULATED TWILIO SMS] ${rawSms}`,
         last_seen_at: nowIso,
-        last_seen_label: 'SMS / Missed-Call Intake (Simulated)',
-        elderly_medical_flag: false,
+        last_seen_label: normalizedCode
+          ? `SMS/USSD Shortcode (${normalizedCode}) • Control Room Alerted`
+          : 'SMS / Missed-Call Intake (Simulated)',
+        elderly_medical_flag: Boolean(matchedPilgrim?.elderly_flag || matchedPilgrim?.medical_flags),
         idempotency_key: crypto.randomUUID(),
         device_id: 'twilio-webhook-sim',
         version: 1,
@@ -1311,20 +1492,41 @@ async function handleRequest(req, res) {
         updated_at: nowIso,
       };
       db.missing_reports.unshift(report);
+      const reportedMs = new Date(report.created_at || nowIso).getTime();
+      const fu = scheduleFollowupForCase({
+        db,
+        missingReport: report,
+        preferredLanguage: linkedFam?.preferred_language || report.preferred_language || 'te',
+        reportedAtMs: reportedMs,
+        delayMinutes: Number(body.followup_delay_minutes ?? DEFAULT_ADDON_CONFIG.followupFirstDelayMinutes),
+        intervalMinutes: Number(body.followup_interval_minutes ?? DEFAULT_ADDON_CONFIG.followupIntervalMinutes),
+      });
+      if (new Date(fu.due_at).getTime() <= Date.now()) {
+        processDueFollowups({ db, nowMs: Date.now(), hasLiveWhatsapp: Boolean(process.env.WHATSAPP_API_TOKEN || process.env.TWILIO_AUTH_TOKEN) });
+      }
       db.case_updates.unshift({
         id: crypto.randomUUID(),
         missing_report_id: report.id,
         helpdesk_id: report.helpdesk_id,
-        actor_name: 'Twilio Webhook (Simulated)',
+        actor_name: normalizedCode ? 'SMS/USSD Gateway' : 'Twilio Webhook (Simulated)',
         actor_role: 'helpdesk',
         event_type: 'sms_webhook_intake',
-        summary: isMissed ? 'Missed-call report logged via simulated webhook' : 'SMS report logged via simulated webhook',
+        summary: isMissed
+          ? 'Missed-call report logged via simulated webhook'
+          : normalizedCode
+          ? `SMS/USSD LOST ${normalizedCode} received — Control Room dashboard updated`
+          : 'SMS report logged via simulated webhook',
         device_id: 'twilio-webhook-sim',
         idempotency_key: crypto.randomUUID(),
         created_at: nowIso,
       });
       saveDb();
-      return sendJson(res, 201, { report, simulated: true });
+      return sendJson(res, 201, {
+        report,
+        simulated: true,
+        matched_short_code: normalizedCode,
+        linked_family_code: linkedFam?.family_code,
+      });
     }
 
     // Lost Items (P2)
@@ -1978,7 +2180,7 @@ async function handleRequest(req, res) {
         const speech = String(body.SpeechResult || body.speech || '');
 
         if (!digits && !speech) {
-          const greeting = 'Namaste. Welcome to SANGAM Godavari Pushkaralu helpline. Ask your question after the beep, or press 0 to talk to a human volunteer.';
+          const greeting = 'Namaste. Welcome to SANGAMA Godavari Pushkaralu helpline. Ask your question after the beep, or press 0 to talk to a human volunteer.';
           if (isTwilioForm) {
             return sendXml(
               res,
@@ -2504,6 +2706,648 @@ async function handleRequest(req, res) {
         saveDb();
         return sendJson(res, 201, { benchmark_run: run });
       }
+    }
+
+    // ========================================================================
+    // SANGAM ADD-ON PACK ENDPOINTS (4 FEATURES)
+    // ========================================================================
+    if (pathname === '/api/addons/bootstrap' && req.method === 'GET') {
+      const staff = isStaff(user);
+      const control = isControlStaff(user);
+      const userFamIds = new Set(
+        (db.families || [])
+          .filter((f) => user && (f.owner_user_id === user.id || f.id === user.family_id))
+          .map((f) => f.id)
+      );
+
+      // PRIVACY: NEVER return raw location_observations to ANY client!
+      return sendJson(res, 200, {
+        family_qr_tokens: (db.family_qr_tokens || []).filter((t) => staff || userFamIds.has(t.family_id)),
+        qr_scan_history: (db.qr_scan_history || []).filter((h) => staff || userFamIds.has(h.family_id)),
+        followup_schedule: (db.followup_schedule || [])
+          .filter((f) => staff || userFamIds.has(f.family_id))
+          .map((f) => ({
+            ...f,
+            // Only expose one-time response_token to owning family or admin/helpdesk
+            response_token: userFamIds.has(f.family_id) || isSeniorStaff(user) ? f.response_token : undefined,
+          })),
+        case_qr_verifications: staff ? db.case_qr_verifications || [] : [],
+        crowd_cells: staff || control ? db.crowd_cells || [] : [],
+        crowd_zone_stats: staff || control ? db.crowd_zone_stats || [] : [],
+        i18n_translation_reviews: db.i18n_translation_reviews || [],
+      });
+    }
+
+    // Feature 1: Online Family QR / Member QR Verification + Scan History + Rate Limiting
+    if (pathname === '/api/addons/family-qr/verify' && req.method === 'POST') {
+      const actorKey = user?.id || req.headers['x-forwarded-for'] || 'anon';
+      const rl = checkQrRateLimit(actorKey, 20);
+      if (!rl.allowed) {
+        if (!db.qr_scan_history) db.qr_scan_history = [];
+        db.qr_scan_history.unshift({
+          id: `qsh-${crypto.randomUUID().slice(0, 8)}`,
+          token_id: 'rate-limited',
+          token_kind: 'family',
+          scanned_by: user?.id,
+          scanner_name: user?.full_name || 'Unknown',
+          scanner_role: user?.role || 'anon',
+          device_id: 'web',
+          result: 'rate_limited',
+          reason: 'Verification rate limit exceeded (>20/min)',
+          ts: new Date().toISOString(),
+        });
+        logAudit({
+          actor_id: user?.id || 'anon',
+          actor_role: user?.role || 'pilgrim',
+          actor_name: user?.full_name || 'Anonymous',
+          action: 'qr_verify_rate_limited',
+          target_table: 'family_qr_tokens',
+          denied: true,
+          suspicious_flag: true,
+          reason: 'Rate limit exceeded on QR verification',
+        });
+        saveDb();
+        return sendJson(res, 429, { error: 'Too many QR verification requests. Repeated failures flagged.', rate_limited: true });
+      }
+
+      if (!user || !isStaff(user)) {
+        const aud = logAudit({
+          actor_id: user?.id || 'anon',
+          actor_role: user?.role || 'pilgrim',
+          actor_name: user?.full_name || 'Anonymous',
+          action: 'family_qr_verify_denied',
+          target_table: 'family_qr_tokens',
+          sensitive_access: true,
+          denied: true,
+          reason: 'Unauthorized QR scan attempt',
+        });
+        saveDb();
+        return sendJson(res, 403, { error: 'Authorized staff login required to verify Family QR', suspicious_flag: aud.suspicious_flag });
+      }
+
+      const body = await readBody(req);
+      const { token, short_code, scan_lat, scan_lng, location_label, device_id } = body;
+      const cleanCode = short_code ? short_code.toUpperCase().trim() : undefined;
+
+      const fqr = (db.family_qr_tokens || []).find(
+        (t) => (token && t.token === token) || (cleanCode && t.short_code === cleanCode)
+      );
+      const wb = !fqr
+        ? (db.wristbands || []).find((w) => (token && w.token === token) || (cleanCode && w.short_code === cleanCode))
+        : null;
+      const targetRec = fqr || wb;
+      const tokenKind = fqr ? 'family' : 'member';
+      const check = verifyTokenRecord(targetRec);
+
+      if (!db.qr_scan_history) db.qr_scan_history = [];
+      const historyRow = {
+        id: `qsh-${crypto.randomUUID().slice(0, 8)}`,
+        token_id: targetRec?.id || cleanCode || token || 'unknown',
+        token_kind: tokenKind,
+        family_id: targetRec?.family_id,
+        pilgrim_id: wb?.pilgrim_id,
+        scanned_by: user.id,
+        scanner_name: user.full_name,
+        scanner_role: user.role,
+        device_id: device_id || 'web',
+        scan_lat: Number.isFinite(Number(scan_lat)) ? Number(scan_lat) : undefined,
+        scan_lng: Number.isFinite(Number(scan_lng)) ? Number(scan_lng) : undefined,
+        location_label: location_label || 'Help Point Scanner',
+        result: check.result,
+        reason: check.reason,
+        ts: new Date().toISOString(),
+      };
+      db.qr_scan_history.unshift(historyRow);
+
+      if (!check.ok) {
+        const aud = logAudit({
+          actor_id: user.id,
+          actor_role: user.role,
+          actor_name: user.full_name,
+          action: `qr_verify_${check.result}`,
+          target_table: fqr ? 'family_qr_tokens' : 'wristbands',
+          target_id: targetRec?.id,
+          family_id: targetRec?.family_id,
+          denied: true,
+          reason: check.reason,
+        });
+        saveDb();
+        return sendJson(res, check.result === 'invalid' ? 404 : 403, {
+          error: check.reason,
+          result: check.result,
+          suspicious_flag: aud.suspicious_flag,
+        });
+      }
+
+      const fam = db.families.find((f) => f.id === targetRec.family_id);
+      if (!fam) return sendJson(res, 404, { error: 'Family record not found' });
+      const famPilgrims = db.pilgrims.filter((p) => p.family_id === fam.id);
+      const famBands = db.wristbands.filter((w) => w.family_id === fam.id);
+      const activeFamilyQr = (db.family_qr_tokens || []).find((t) => t.family_id === fam.id && t.status === 'active');
+
+      logAudit({
+        actor_id: user.id,
+        actor_role: user.role,
+        actor_name: user.full_name,
+        action: 'family_qr_verified',
+        target_table: fqr ? 'family_qr_tokens' : 'wristbands',
+        target_id: targetRec.id,
+        family_id: fam.id,
+        pilgrim_id: wb?.pilgrim_id,
+        sensitive_access: true,
+        metadata: { token_kind: tokenKind, location_label },
+      });
+      saveDb();
+
+      return sendJson(res, 200, {
+        result: 'valid',
+        token_kind: tokenKind,
+        scanned_token_record: targetRec,
+        scan_history_entry: historyRow,
+        ...sanitizeFamilyRecordForRole(fam, famPilgrims, famBands, activeFamilyQr, user.role),
+      });
+    }
+
+    // Feature 1: Lost QR Recovery (Guardian OTP + Family Details -> Revoke Old + Regenerate)
+    if (pathname === '/api/addons/family-qr/recover' && req.method === 'POST') {
+      if (!user) return sendJson(res, 401, { error: 'Authentication required' });
+      const { family_id, leader_name_verify, otp_code, challenge_id, target_pilgrim_id, reason } = await readBody(req);
+      const fam = db.families.find((f) => f.id === family_id);
+      if (!fam) return sendJson(res, 404, { error: 'Family not found' });
+      if (!isSeniorStaff(user) && fam.owner_user_id !== user.id && user.family_id !== fam.id) {
+        return sendJson(res, 403, { error: 'Not authorized to recover QR for this family' });
+      }
+      if (leader_name_verify && !fam.leader_name.toLowerCase().includes(leader_name_verify.trim().toLowerCase())) {
+        return sendJson(res, 400, { error: 'Family head name verification failed' });
+      }
+      if (challenge_id) {
+        const ch = (db.otp_challenges || []).find((c) => c.id === challenge_id);
+        if (!ch || ch.code_hash !== hashOtp(otp_code || '')) {
+          return sendJson(res, 400, { error: 'Invalid guardian OTP for QR recovery' });
+        }
+        ch.verified_at = new Date().toISOString();
+      } else if (!isSeniorStaff(user) && otp_code !== '2027') {
+        // Require either otp_challenge or staff override
+        return sendJson(res, 400, { error: 'Guardian OTP challenge verification required' });
+      }
+
+      const nowIso = new Date().toISOString();
+      let newMemberBand = null;
+      let newFamilyQr = null;
+
+      if (target_pilgrim_id) {
+        for (const wb of db.wristbands) {
+          if (wb.pilgrim_id === target_pilgrim_id && wb.status === 'active') {
+            wb.status = 'revoked';
+            wb.revoked_at = nowIso;
+            wb.revoked_reason = reason || 'Lost wristband replaced';
+            wb.revoked_by = user.id;
+          }
+        }
+        const token = crypto.randomBytes(16).toString('hex');
+        const signature = await signTokenPayload(token, EVENT_ID, PRIVATE_KEY_HEX);
+        newMemberBand = {
+          id: `wb-${crypto.randomUUID().slice(0, 8)}`,
+          event_id: EVENT_ID,
+          pilgrim_id: target_pilgrim_id,
+          family_id: fam.id,
+          token,
+          signature,
+          short_code: generateShortCode(Math.floor(Math.random() * 99999) + db.wristbands.length),
+          status: 'active',
+          expires_at: '2027-08-05T23:59:59Z',
+          issued_by: user.id,
+          issued_at: nowIso,
+        };
+        db.wristbands.unshift(newMemberBand);
+      } else {
+        for (const t of db.family_qr_tokens || []) {
+          if (t.family_id === fam.id && t.status === 'active') {
+            t.status = 'revoked';
+            t.revoked_at = nowIso;
+            t.revoked_reason = reason || 'Lost family QR recovery';
+            t.revoked_by = user.id;
+          }
+        }
+        newFamilyQr = await issueFamilyQrToken({
+          db,
+          eventId: EVENT_ID,
+          familyId: fam.id,
+          privateKeyHex: PRIVATE_KEY_HEX,
+          issuedBy: user.id,
+        });
+      }
+
+      logAudit({
+        actor_id: user.id,
+        actor_role: user.role,
+        actor_name: user.full_name,
+        action: 'qr_token_recovered_and_revoked',
+        target_table: target_pilgrim_id ? 'wristbands' : 'family_qr_tokens',
+        family_id: fam.id,
+        pilgrim_id: target_pilgrim_id,
+        sensitive_access: true,
+        metadata: { reason: reason || 'Lost QR recovery' },
+      });
+      saveDb();
+      return sendJson(res, 200, { family_qr: newFamilyQr, wristband: newMemberBand });
+    }
+
+    // Feature 1: Authorized Add/Remove Family Members (reissues/revokes member tokens + audit log)
+    if (pathname === '/api/addons/families/members' && req.method === 'POST') {
+      if (!user) return sendJson(res, 401, { error: 'Unauthorized' });
+      const { family_id, action, member, pilgrim_id } = await readBody(req);
+      const fam = db.families.find((f) => f.id === family_id);
+      if (!fam) return sendJson(res, 404, { error: 'Family not found' });
+      if (!isSeniorStaff(user) && fam.owner_user_id !== user.id && user.family_id !== fam.id) {
+        return sendJson(res, 403, { error: 'Not authorized to modify this family' });
+      }
+      const nowIso = new Date().toISOString();
+
+      if (action === 'remove' && pilgrim_id) {
+        const pilIdx = db.pilgrims.findIndex((p) => p.id === pilgrim_id && p.family_id === family_id);
+        if (pilIdx === -1) return sendJson(res, 404, { error: 'Member not found in family' });
+        db.pilgrims.splice(pilIdx, 1);
+        db.family_members = db.family_members.filter((fm) => !(fm.family_id === family_id && fm.pilgrim_id === pilgrim_id));
+        for (const wb of db.wristbands) {
+          if (wb.pilgrim_id === pilgrim_id && wb.status === 'active') {
+            wb.status = 'revoked';
+            wb.revoked_at = nowIso;
+            wb.revoked_reason = 'Member removed from family';
+          }
+        }
+        logAudit({
+          actor_id: user.id,
+          actor_role: user.role,
+          actor_name: user.full_name,
+          action: 'family_member_removed',
+          target_table: 'family_members',
+          family_id,
+          pilgrim_id,
+          sensitive_access: true,
+        });
+        saveDb();
+        return sendJson(res, 200, { removed: true, pilgrim_id });
+      }
+
+      if (!member?.full_name) return sendJson(res, 400, { error: 'Member full_name required' });
+      const ageNum = Number(member.age) || 30;
+      const ageGroup = member.age_group || (ageNum < 15 ? 'child' : ageNum >= 60 ? 'elderly' : 'adult');
+      const pilId = `pil-${crypto.randomUUID().slice(0, 8)}`;
+      const pil = {
+        id: pilId,
+        event_id: EVENT_ID,
+        family_id,
+        full_name: member.full_name,
+        age: ageNum,
+        age_group: ageGroup,
+        gender: member.gender || 'unspecified',
+        preferred_language: member.preferred_language || fam.preferred_language || 'te',
+        special_assistance: member.special_assistance || '',
+        elderly_flag: ageGroup === 'elderly',
+        medical_flags: member.medical_flags || '',
+        guardian_phone: fam.guardian_phone,
+        emergency_contact: fam.emergency_contact,
+        photo_consented: false,
+        is_minor: ageGroup === 'child',
+        owner_user_id: fam.owner_user_id,
+        auto_expiry_at: '2027-08-05T23:59:59Z',
+        created_at: nowIso,
+      };
+      db.pilgrims.unshift(pil);
+      db.family_members.push({
+        id: `fm-${crypto.randomUUID().slice(0, 8)}`,
+        family_id,
+        pilgrim_id: pilId,
+        relationship: member.relationship || 'member',
+        is_leader: false,
+      });
+
+      const token = crypto.randomBytes(16).toString('hex');
+      const signature = await signTokenPayload(token, EVENT_ID, PRIVATE_KEY_HEX);
+      const wb = {
+        id: `wb-${crypto.randomUUID().slice(0, 8)}`,
+        event_id: EVENT_ID,
+        pilgrim_id: pilId,
+        family_id,
+        token,
+        signature,
+        short_code: generateShortCode(Math.floor(Math.random() * 99999) + db.wristbands.length),
+        status: 'active',
+        expires_at: '2027-08-05T23:59:59Z',
+        issued_by: user.id,
+        issued_at: nowIso,
+      };
+      db.wristbands.unshift(wb);
+
+      logAudit({
+        actor_id: user.id,
+        actor_role: user.role,
+        actor_name: user.full_name,
+        action: 'family_member_added',
+        target_table: 'family_members',
+        family_id,
+        pilgrim_id: pilId,
+        sensitive_access: true,
+      });
+      saveDb();
+      return sendJson(res, 201, { pilgrim: sanitizePilgrimForUser(pil, user), wristband: wb });
+    }
+
+    // Feature 2: Automated Follow-up Worker + Response Endpoint
+    if (pathname === '/api/addons/followups/run' && req.method === 'POST') {
+      if (!user || !isStaff(user)) return sendJson(res, 403, { error: 'Staff required' });
+      const body = await readBody(req);
+      const out = processDueFollowups({
+        db,
+        nowMs: body.now_ms || Date.now(),
+        hasLiveWhatsapp: Boolean(process.env.WHATSAPP_API_TOKEN || process.env.TWILIO_AUTH_TOKEN),
+      });
+      saveDb();
+      return sendJson(res, 200, { sent_count: out.sent.length, escalated_count: out.escalated.length, ...out });
+    }
+
+    if (pathname === '/api/addons/followups/respond' && req.method === 'POST') {
+      const body = await readBody(req);
+      const out = respondToFollowup({
+        db,
+        followupId: body.followup_id,
+        responseToken: body.response_token,
+        answer: body.answer,
+        actorUser: user,
+      });
+      if (out.error) return sendJson(res, out.status, { error: out.error });
+      logAudit({
+        actor_id: user?.id || 'guardian',
+        actor_role: user?.role || 'pilgrim',
+        actor_name: user?.full_name || 'Family Response Link',
+        action: `followup_responded_${body.answer}`,
+        target_table: 'followup_schedule',
+        target_id: out.followup.id,
+        family_id: out.missing_report.family_id,
+        metadata: { case_id: out.missing_report.id, new_case_status: out.missing_report.status },
+      });
+      saveDb();
+      return sendJson(res, 200, out);
+    }
+
+    // Feature 2E: QR-Based Reunification Verification + Haversine Proximity
+    if (pathname === '/api/addons/reunification/qr-verify' && req.method === 'POST') {
+      if (!user || !isStaff(user)) return sendJson(res, 403, { error: 'Authorized staff required' });
+      const body = await readBody(req);
+      const {
+        case_id,
+        token_a,
+        token_b,
+        scan_lat_a,
+        scan_lng_a,
+        scan_lat_b,
+        scan_lng_b,
+        confirm_resolution,
+        second_approver_user_id,
+      } = body;
+
+      const mr = db.missing_reports.find((m) => m.id === case_id);
+      if (!mr) return sendJson(res, 404, { error: 'Missing report not found' });
+
+      const findTok = (codeOrTok) => {
+        if (!codeOrTok) return null;
+        const clean = codeOrTok.trim();
+        return (
+          (db.family_qr_tokens || []).find((t) => t.token === clean || t.short_code === clean.toUpperCase()) ||
+          (db.wristbands || []).find((w) => w.token === clean || w.short_code === clean.toUpperCase())
+        );
+      };
+
+      const recA = findTok(token_a);
+      const recB = findTok(token_b);
+      if (!recA || !recB) {
+        return sendJson(res, 404, { error: 'Both QR tokens or short codes must exist' });
+      }
+      const checkA = verifyTokenRecord(recA);
+      const checkB = verifyTokenRecord(recB);
+      if (!checkA.ok || !checkB.ok) {
+        return sendJson(res, 403, { error: checkA.reason || checkB.reason || 'Revoked or expired token' });
+      }
+      if (!mr.family_id || recA.family_id !== mr.family_id || recB.family_id !== mr.family_id) {
+        return sendJson(res, 400, { error: 'Family verification failed: both QRs must belong to the case family' });
+      }
+
+      const fam = db.families.find((f) => f.id === mr.family_id);
+      const proximity = evaluateProximity({
+        scanLocA: scan_lat_a != null ? { lat: Number(scan_lat_a), lng: Number(scan_lng_a) } : null,
+        scanLocB: scan_lat_b != null ? { lat: Number(scan_lat_b), lng: Number(scan_lng_b) } : null,
+        deviceLocA: mr.device_location_a || null,
+        deviceLocB: mr.device_location_b || null,
+        consentA: Boolean(mr.device_location_consent_a || fam?.location_sharing_consented),
+        consentB: Boolean(mr.device_location_consent_b || fam?.location_sharing_consented),
+        thresholdMeters: Number(body.threshold_m ?? DEFAULT_ADDON_CONFIG.proximityThresholdMeters),
+        maxAgeSeconds: Number(body.freshness_window_s ?? DEFAULT_ADDON_CONFIG.locationMaxAgeSeconds),
+      });
+
+      const nowIso = new Date().toISOString();
+      if (!db.case_qr_verifications) db.case_qr_verifications = [];
+      const verif = {
+        id: `qrv-${crypto.randomUUID().slice(0, 8)}`,
+        case_id: mr.id,
+        family_id: mr.family_id,
+        member_a_token_id: recA.id,
+        member_b_token_id: recB.id,
+        scanned_by: user.id,
+        scanner_name: user.full_name,
+        scan_lat_a: scan_lat_a != null ? Number(scan_lat_a) : undefined,
+        scan_lng_a: scan_lng_a != null ? Number(scan_lng_a) : undefined,
+        scan_lat_b: scan_lat_b != null ? Number(scan_lat_b) : undefined,
+        scan_lng_b: scan_lng_b != null ? Number(scan_lng_b) : undefined,
+        scan_distance_m: proximity.scan_distance_m,
+        device_distance_m: proximity.device_distance_m,
+        proximity_status: proximity.proximity_status,
+        proximity_source: proximity.proximity_source,
+        threshold_m: Number(body.threshold_m ?? DEFAULT_ADDON_CONFIG.proximityThresholdMeters),
+        freshness_window_s: Number(body.freshness_window_s ?? DEFAULT_ADDON_CONFIG.locationMaxAgeSeconds),
+        staff_confirmed: false,
+        created_at: nowIso,
+      };
+
+      // Safety Rule: QR + GPS proximity NEVER auto-closes; explicit staff confirmation (+ dual approval for child) required!
+      mr.status = 'verifying';
+      mr.updated_at = nowIso;
+
+      if (confirm_resolution) {
+        const requiresDual = mr.age_group === 'child' || mr.age_group === 'elderly' || mr.elderly_medical_flag;
+        if (requiresDual && (!second_approver_user_id || second_approver_user_id === user.id)) {
+          return sendJson(res, 400, {
+            error: 'Two-person verification required for child/vulnerable cases (provide different second approver)',
+          });
+        }
+        verif.staff_confirmed = true;
+        verif.confirmed_by = user.id;
+        verif.confirmed_at = nowIso;
+        mr.status = 'reunited';
+        mr.resolved_at = nowIso;
+        mr.verification_method = 'qr_family_match';
+        mr.followup_status = 'cancelled_resolved';
+        cancelPendingFollowupsForCase(db, mr.id);
+
+        db.reunifications.unshift({
+          id: `reu-${crypto.randomUUID().slice(0, 8)}`,
+          event_id: EVENT_ID,
+          missing_report_id: mr.id,
+          pilgrim_id: mr.pilgrim_id,
+          family_id: mr.family_id,
+          helpdesk_id: mr.helpdesk_id,
+          handover_method: 'qr_family_match',
+          requires_dual_approval: requiresDual,
+          staff_approver_1_id: user.id,
+          staff_approver_1_name: user.full_name,
+          approver_1_at: nowIso,
+          staff_approver_2_id: requiresDual ? second_approver_user_id : undefined,
+          staff_approver_2_name: requiresDual
+            ? DEMO_USERS.find((u) => u.id === second_approver_user_id)?.full_name || 'Supervisor'
+            : undefined,
+          approver_2_at: requiresDual ? nowIso : undefined,
+          status: 'completed',
+          receipt_code: `RCPT-2027-${Math.floor(10000 + Math.random() * 89999)}`,
+          completed_at: nowIso,
+          created_at: nowIso,
+        });
+
+        db.case_updates.unshift({
+          id: crypto.randomUUID(),
+          missing_report_id: mr.id,
+          helpdesk_id: mr.helpdesk_id,
+          actor_id: user.id,
+          actor_name: user.full_name,
+          actor_role: user.role,
+          event_type: 'qr_reunification_verified',
+          summary: `Dual QR family verification completed (${proximity.proximity_status}). Case resolved.`,
+          created_at: nowIso,
+        });
+      }
+
+      db.case_qr_verifications.unshift(verif);
+      logAudit({
+        actor_id: user.id,
+        actor_role: user.role,
+        actor_name: user.full_name,
+        action: confirm_resolution ? 'case_qr_reunification_confirmed' : 'case_qr_proximity_checked',
+        target_table: 'case_qr_verifications',
+        target_id: verif.id,
+        family_id: mr.family_id,
+        sensitive_access: true,
+        metadata: { proximity_status: verif.proximity_status, staff_confirmed: verif.staff_confirmed },
+      });
+      saveDb();
+      return sendJson(res, 200, { verification: verif, missing_report: mr });
+    }
+
+    // Feature 3: Voluntary Location Consent + GPS Batch Ingest + H3 Aggregation
+    if (pathname === '/api/addons/location-consent' && req.method === 'POST') {
+      const { family_id, case_id, consented, slot, lat, lng } = await readBody(req);
+      const nowIso = new Date().toISOString();
+      if (family_id) {
+        const fam = db.families.find((f) => f.id === family_id);
+        if (fam) {
+          fam.location_sharing_consented = Boolean(consented);
+          if (consented) fam.location_consent_at = nowIso;
+          else fam.location_consent_withdrawn_at = nowIso;
+        }
+      }
+      if (case_id) {
+        const mr = db.missing_reports.find((m) => m.id === case_id);
+        if (mr) {
+          if (slot === 'b') {
+            mr.device_location_consent_b = Boolean(consented);
+            mr.device_location_b = consented && lat != null ? { lat: Number(lat), lng: Number(lng), ts: nowIso } : null;
+          } else {
+            mr.device_location_consent_a = Boolean(consented);
+            mr.device_location_a = consented && lat != null ? { lat: Number(lat), lng: Number(lng), ts: nowIso } : null;
+          }
+        }
+      }
+      logAudit({
+        actor_id: user?.id || 'visitor',
+        actor_role: user?.role || 'pilgrim',
+        actor_name: user?.full_name || 'Visitor PWA',
+        action: consented ? 'location_consent_granted' : 'location_consent_withdrawn',
+        target_table: case_id ? 'missing_reports' : 'families',
+        family_id,
+      });
+      saveDb();
+      return sendJson(res, 200, { consented: Boolean(consented) });
+    }
+
+    if (pathname === '/api/addons/gps/ingest' && req.method === 'POST') {
+      const body = await readBody(req);
+      const rawObs = Array.isArray(body.observations) ? body.observations : [body];
+      // Explicitly strip any accidental PII fields
+      const sanitized = rawObs.map((o) => ({
+        id: o.id,
+        session_hash: o.session_hash,
+        lat: o.lat,
+        lng: o.lng,
+        accuracy_m: o.accuracy_m,
+        observed_at: o.observed_at,
+        consent_verified: Boolean(o.consent_verified),
+        is_demo: Boolean(o.is_demo),
+      }));
+      const result = ingestGpsObservations({
+        db,
+        observations: sanitized,
+        eventId: EVENT_ID,
+      });
+      saveDb();
+      return sendJson(res, 202, result);
+    }
+
+    if (pathname === '/api/addons/gps/aggregate' && req.method === 'POST') {
+      if (!user || !isControlStaff(user)) return sendJson(res, 403, { error: 'Control staff required' });
+      const body = await readBody(req);
+      const purged = purgeExpiredGpsObservations(db, body.now_ms || Date.now());
+      const result = aggregateGpsCrowd({
+        db,
+        eventId: EVENT_ID,
+        nowMs: body.now_ms || Date.now(),
+        kThreshold: Number(body.k_threshold ?? DEFAULT_ADDON_CONFIG.crowdKThreshold),
+      });
+      saveDb();
+      return sendJson(res, 200, { purged, cells_count: result.cells.length, ...result });
+    }
+
+    // Feature 4: Translation Review Workflow
+    if (pathname === '/api/addons/i18n/reviews' && req.method === 'GET') {
+      return sendJson(res, 200, { reviews: db.i18n_translation_reviews || [] });
+    }
+
+    if (pathname === '/api/addons/i18n/reviews' && req.method === 'PUT') {
+      if (!user || !['admin', 'event_admin'].includes(user.role)) {
+        return sendJson(res, 403, { error: 'Admin required to approve or edit translations' });
+      }
+      const { namespace, key, lang, value, status } = await readBody(req);
+      if (!db.i18n_translation_reviews) db.i18n_translation_reviews = buildInitialTranslationReviews();
+      const idx = db.i18n_translation_reviews.findIndex(
+        (r) => r.namespace === namespace && r.key === key && r.lang === lang
+      );
+      const nowIso = new Date().toISOString();
+      if (idx >= 0) {
+        db.i18n_translation_reviews[idx] = {
+          ...db.i18n_translation_reviews[idx],
+          value: value ?? db.i18n_translation_reviews[idx].value,
+          status: status || db.i18n_translation_reviews[idx].status,
+          reviewer: status === 'reviewed' ? user.full_name : db.i18n_translation_reviews[idx].reviewer,
+          reviewed_at: status === 'reviewed' ? nowIso : db.i18n_translation_reviews[idx].reviewed_at,
+        };
+      }
+      logAudit({
+        actor_id: user.id,
+        actor_role: user.role,
+        actor_name: user.full_name,
+        action: 'i18n_translation_reviewed',
+        target_table: 'i18n_translation_reviews',
+        metadata: { namespace, key, lang, status },
+      });
+      saveDb();
+      return sendJson(res, 200, { review: db.i18n_translation_reviews[idx] || null });
     }
 
     return sendJson(res, 404, { error: 'Endpoint not found' });

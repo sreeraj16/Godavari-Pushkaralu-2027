@@ -329,6 +329,31 @@ describe('SANGAM Voice Assistant: Eval, Safety, Hallucination, RBAC & Simulators
     expect(support.reason).toContain('Odia');
   });
 
+  it('Classifies police call requests across languages as critical emergency', async () => {
+    const policeEn = await api('/api/assistant/query', {
+      method: 'POST',
+      body: JSON.stringify({
+        query: 'Call police 100 immediately!',
+        language: 'en',
+        location: { pole_code: 'POLE-12' },
+      }),
+    });
+    expect(policeEn.status).toBe(200);
+    expect(policeEn.data.intent).toBe('emergency');
+    expect(policeEn.data.escalated).toBe(true);
+    expect(policeEn.data.emergency_numbers).toEqual(expect.arrayContaining(['112', '108', '100', '1098']));
+
+    const policeTe = await api('/api/assistant/query', {
+      method: 'POST',
+      body: JSON.stringify({
+        query: 'పోలీసులకు కాల్ చేయండి',
+        language: 'te',
+      }),
+    });
+    expect(policeTe.status).toBe(200);
+    expect(policeTe.data.intent).toBe('emergency');
+  });
+
   it('Feature flag ASSISTANT_ENABLED=false disables assistant routes cleanly', async () => {
     process.env.ASSISTANT_ENABLED = 'false';
     const disabledRes = await api('/api/assistant/config');

@@ -3,7 +3,9 @@ import L from 'leaflet';
 import { Layers } from 'lucide-react';
 import { useSangam } from '@/context/SangamContext';
 import { canSeeMissingDetails, CROWD_ENABLED, TRAFFIC_ENABLED, AMBULANCE_ENABLED } from '@/lib/intel/config';
+import { GPS_CROWD_ENABLED } from '@/lib/addons/config';
 import type { PilgrimFacility } from '@/types/assistant';
+import type { CrowdCell } from '@/types/addons';
 import type {
   AmbulanceRouteOption,
   AmbulanceUnit,
@@ -36,6 +38,8 @@ export function UnifiedEventMap({
   roads,
   alerts,
   medicalFacilities,
+  crowdCells = [],
+  selectedWindow,
   activeRoute,
   onSelectIncident,
 }: {
@@ -46,12 +50,16 @@ export function UnifiedEventMap({
   roads: RoadSegment[];
   alerts: IntelAlert[];
   medicalFacilities: PilgrimFacility[];
+  crowdCells?: CrowdCell[];
+  selectedWindow?: string;
   activeRoute?: AmbulanceRouteOption | null;
   onSelectIncident?: (inc: Incident) => void;
 }) {
   const { user, helpdesks, poles, missingReports, foundReports } = useSangam();
+  const [viewportTick, setViewportTick] = useState(0);
   const [layers, setLayers] = useState({
     crowd: CROWD_ENABLED,
+    gpsH3: GPS_CROWD_ENABLED,
     incidents: true,
     ambulances: AMBULANCE_ENABLED,
     medical: true,
@@ -75,7 +83,15 @@ export function UnifiedEventMap({
     const grp = L.layerGroup().addTo(map);
     mapRef.current = map;
     layerRef.current = grp;
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    const onMoveEnd = () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => setViewportTick((t) => t + 1), 150);
+    };
+    map.on('moveend', onMoveEnd);
     return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      map.off('moveend', onMoveEnd);
       map.remove();
       mapRef.current = null;
       layerRef.current = null;
@@ -100,6 +116,42 @@ export function UnifiedEventMap({
           )
           .addTo(grp);
       });
+    }
+
+    // 1b. Consented GPS H3 Hex Cells (privacy-suppressed below K, viewport-capped)
+    if (layers.gpsH3 && crowdCells.length > 0) {
+      const targetWin = selectedWindow || crowdCells.map((c) => c.window_end).sort().reverse()[0];
+      const bounds = mapRef.current?.getBounds();
+      crowdCells
+        .filter((c) => !targetWin || c.window_end === targetWin)
+        .filter((c) => !bounds || bounds.contains([c.center_lat, c.center_lng]))
+        .slice(0, 150)
+        .forEach((c) => {
+          const isMuted = c.suppressed || c.concentration_level === 'insufficient_data';
+          const color =
+            c.concentration_level === 'critical'
+              ? '#dc2626'
+              : c.concentration_level === 'high'
+              ? '#ea580c'
+              : c.concentration_level === 'moderate'
+              ? '#d97706'
+              : c.concentration_level === 'low'
+              ? '#059669'
+              : '#64748b';
+          L.polygon(c.boundary, {
+            color,
+            fillColor: color,
+            fillOpacity: isMuted ? 0.14 : 0.34,
+            weight: isMuted ? 1.5 : 2,
+            dashArray: isMuted ? '4 4' : undefined,
+          })
+            .bindPopup(
+              c.suppressed
+                ? `<strong>H3 Cell ${c.h3_index.slice(-6)}</strong><br/>Status: <strong>SUPPRESSED (&lt; ${c.k_threshold} devices)</strong><br/>Individual locations protected.`
+                : `<strong>H3 Cell ${c.h3_index.slice(-6)}</strong><br/>Devices: <strong>${c.device_count}</strong> • EMA: ${c.ema_density}<br/>Trend: ${c.trend.toUpperCase()} • Confidence: ${c.confidence.toUpperCase()}<br/>Freshness: ${c.freshness_seconds}s (${c.source_label.toUpperCase()})`
+            )
+            .addTo(grp);
+        });
     }
 
     // 2. Roads / Traffic
@@ -205,10 +257,13 @@ export function UnifiedEventMap({
             .addTo(grp);
         });
     }
-  }, [layers, zones, crowdEvents, roads, activeRoute, helpdesks, poles, medicalFacilities, ambulances, incidents, missingReports, foundReports, alerts, user?.role, onSelectIncident]);
+  }, [layers, zones, crowdEvents, crowdCells, selectedWindow, viewportTick, roads, activeRoute, helpdesks, poles, medicalFacilities, ambulances, incidents, missingReports, foundReports, alerts, user?.role, onSelectIncident]);
 
   const toggleItems: Array<{ key: keyof typeof layers; label: string; source: 'live' | 'simulated' | 'historical' }> = [
     { key: 'crowd', label: 'Crowd Zones', source: crowdEvents[0]?.source === 'live' ? 'live' : 'simulated' },
+    ...(GPS_CROWD_ENABLED
+      ? [{ key: 'gpsH3' as const, label: 'GPS H3 Cells', source: (crowdCells[0]?.source_label || 'simulated') as 'live' | 'simulated' | 'historical' }]
+      : []),
     { key: 'incidents', label: 'Incidents', source: 'live' },
     { key: 'ambulances', label: 'Ambulances', source: ambulances[0]?.source || 'simulated' },
     { key: 'medical', label: 'Medical Camps', source: 'simulated' },

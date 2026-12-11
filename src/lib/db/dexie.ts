@@ -21,6 +21,13 @@ import type {
 } from '@/types/sangam';
 import type { OfflineFaqEntry, PilgrimFacility, SupportedLanguage } from '@/types/assistant';
 import type { Incident, IntelAlert } from '@/types/intel';
+import type {
+  CrowdCell,
+  FamilyQrToken,
+  FollowupSchedule,
+  GpsObservationQueued,
+  QrScanHistoryEntry,
+} from '@/types/addons';
 
 /**
  * SANGAM Offline-First IndexedDB Store (Dexie).
@@ -53,6 +60,11 @@ export class SangamOfflineDB extends Dexie {
   supported_languages!: Table<SupportedLanguage, string>;
   intel_incidents!: Table<Incident, string>;
   intel_alerts!: Table<IntelAlert, string>;
+  family_qr_tokens!: Table<FamilyQrToken, string>;
+  qr_scan_history!: Table<QrScanHistoryEntry, string>;
+  followup_schedules!: Table<FollowupSchedule, string>;
+  gps_outbox!: Table<GpsObservationQueued, string>;
+  crowd_cells!: Table<CrowdCell, string>;
 
   constructor() {
     super('sangam_pushkaralu_2027');
@@ -84,6 +96,13 @@ export class SangamOfflineDB extends Dexie {
     this.version(3).stores({
       intel_incidents: 'id, code, category, severity, status, created_at',
       intel_alerts: 'id, severity, status, critical, created_at',
+    });
+    this.version(4).stores({
+      family_qr_tokens: 'id, family_id, token, short_code, status',
+      qr_scan_history: 'id, token_id, family_id, ts',
+      followup_schedules: 'id, case_id, family_id, status, due_at',
+      gps_outbox: 'id, session_hash, observed_at',
+      crowd_cells: 'id, h3_index, zone_id, window_end, suppressed',
     });
   }
 }

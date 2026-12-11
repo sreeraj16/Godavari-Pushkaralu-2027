@@ -1,14 +1,19 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   CheckCircle2,
   Download,
   FileSpreadsheet,
+  HeartPulse,
+  Mic,
   Nfc,
+  PhoneCall,
   Plus,
+  ShieldAlert,
   ShieldCheck,
   Trash2,
   UserPlus,
+  Volume2,
 } from 'lucide-react';
 import { useSangam } from '@/context/SangamContext';
 import { Button, Card, Input, Select, SimulatedBadge } from '@/components/ui/Primitives';
@@ -16,6 +21,12 @@ import { BandQrPreview } from '@/components/qr/QrTools';
 import { hubFetch } from '@/lib/backend/client';
 import { downloadFamilyPassPdf, downloadWristbandPdf } from '@/lib/pdf/generators';
 import { offlineDb } from '@/lib/db/dexie';
+import { FAMILY_QR_V2 } from '@/lib/addons/config';
+import { UnifiedFamilyQrCard } from '@/components/addons/FamilyQrPanel';
+import { VoiceRegistrationWizard } from '@/components/assistant/VoiceRegistrationWizard';
+import { getVoiceCopy, speakCalmly } from '@/lib/assistant/voiceActions';
+import type { FamilyQrToken } from '@/types/addons';
+import type { AssistantLanguageCode } from '@/types/assistant';
 import type { AgeGroup, Family, LanguageCode, Pilgrim, Wristband } from '@/types/sangam';
 
 interface DraftMember {
@@ -28,14 +39,31 @@ interface DraftMember {
   medical_flags: string;
 }
 
-export function RegistrationPortal() {
+export interface VoiceFamilyDraft {
+  leaderName: string;
+  guardianPhone?: string;
+  safeMeetingPoint?: string;
+  preferredLanguage?: LanguageCode;
+  members: DraftMember[];
+}
+
+export function RegistrationPortal({
+  voicePrefill,
+  onConsumedPrefill,
+  openVoiceNonce,
+}: {
+  voicePrefill?: VoiceFamilyDraft | null;
+  onConsumedPrefill?: () => void;
+  openVoiceNonce?: number;
+} = {}) {
   const { t } = useTranslation();
   const { user, signInAs, events, language, addToast, refreshData, kioskMode, isOffline } = useSangam();
 
   const [elderlySimple, setElderlySimple] = useState(false);
+  const [voiceAppliedNote, setVoiceAppliedNote] = useState(false);
   const [leaderName, setLeaderName] = useState('');
-  const [guardianPhone, setGuardianPhone] = useState('+919848011223');
-  const [emergencyPhone, setEmergencyPhone] = useState('+919440099887');
+  const [guardianPhone, setGuardianPhone] = useState('+918688662320');
+  const [emergencyPhone, setEmergencyPhone] = useState('+918688662320');
   const [safeMeetingPoint, setSafeMeetingPoint] = useState(
     events[0]?.safe_meeting_points[0]?.name || 'Pushkar Ghat Clock Tower Gate'
   );
@@ -50,9 +78,40 @@ export function RegistrationPortal() {
     family: Family;
     pilgrims: Pilgrim[];
     wristbands: Wristband[];
+    family_qr?: FamilyQrToken;
   } | null>(null);
   const [csvText, setCsvText] = useState('');
   const [showCsv, setShowCsv] = useState(false);
+  const [showVoiceWizard, setShowVoiceWizard] = useState(false);
+  const [emergencyCallTip, setEmergencyCallTip] = useState<{ phone: string; title: string; message: string } | null>(null);
+
+  const assistantLang = (language || 'en') as AssistantLanguageCode;
+  const voiceCopy = getVoiceCopy(assistantLang);
+
+  const applyDraft = (draft: VoiceFamilyDraft) => {
+    if (draft.leaderName) setLeaderName(draft.leaderName);
+    if (draft.guardianPhone) setGuardianPhone(draft.guardianPhone);
+    if (draft.safeMeetingPoint) setSafeMeetingPoint(draft.safeMeetingPoint);
+    if (draft.members && draft.members.length > 0) {
+      setMembers(draft.members);
+    }
+    setVoiceAppliedNote(true);
+    setShowVoiceWizard(false);
+    addToast('Voice-guided family details filled! Review consent and tap Save Family.', 'success');
+  };
+
+  useEffect(() => {
+    if (!voicePrefill) return;
+    applyDraft(voicePrefill);
+    onConsumedPrefill?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [voicePrefill]);
+
+  useEffect(() => {
+    if (openVoiceNonce && openVoiceNonce > 0) {
+      setShowVoiceWizard(true);
+    }
+  }, [openVoiceNonce]);
 
   const expiryDate = events[0]?.auto_expiry_at?.slice(0, 10) || '2027-08-05';
 
@@ -85,9 +144,9 @@ export function RegistrationPortal() {
 
     const activeUser = user;
     if (!activeUser) {
-      await signInAs('user-helpdesk-01');
+      await signInAs('user-pilgrim-01');
     }
-    const actorId = activeUser?.id || 'user-helpdesk-01';
+    const actorId = activeUser?.id || 'user-pilgrim-01';
 
     const cleanMembers = members.filter((m) => m.full_name.trim());
     if (!leaderName.trim() || cleanMembers.length === 0) {
@@ -97,7 +156,7 @@ export function RegistrationPortal() {
 
     setSubmitting(true);
     try {
-      const res = await hubFetch<{ family: Family; pilgrims: Pilgrim[]; wristbands: Wristband[] }>(
+      const res = await hubFetch<{ family: Family; pilgrims: Pilgrim[]; wristbands: Wristband[]; family_qr?: FamilyQrToken }>(
         '/api/families/register',
         {
           method: 'POST',
@@ -126,9 +185,10 @@ export function RegistrationPortal() {
       await offlineDb.families.put(res.family);
       await offlineDb.pilgrims.bulkPut(res.pilgrims);
       await offlineDb.wristbands.bulkPut(res.wristbands);
+      if (res.family_qr) await offlineDb.family_qr_tokens.put(res.family_qr);
       setIssuedResult(res);
       await refreshData();
-      addToast(`Family ${res.family.family_code} registered with ${res.wristbands.length} Ed25519-signed wristbands!`, 'success');
+      addToast(`Family ${res.family.family_code} registered! Scroll down to view your Family Card & wristbands.`, 'success');
     } catch (err) {
       addToast(err instanceof Error ? err.message : 'Registration failed', 'error');
     } finally {
@@ -174,8 +234,8 @@ export function RegistrationPortal() {
           <h1 className="text-xl sm:text-2xl font-extrabold text-teal-950">{t('reg.title')}</h1>
           <p className="text-xs sm:text-sm text-slate-600">
             {kioskMode
-              ? 'Self-Service Entry Kiosk — Register your group and collect printed wristbands at Counter 1.'
-              : 'Entry-gate & pre-registration with Ed25519-signed QR tokens (zero PII in QR).'}
+              ? 'Self-Service Kiosk — Register your group and collect wristbands at Counter 1.'
+              : 'Register your family once to receive a Family QR and member wristbands.'}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -187,6 +247,131 @@ export function RegistrationPortal() {
             {t('reg.bulkCsv')}
           </Button>
         </div>
+      </div>
+
+      {/* Built-in Voice Assistant Bar (Voice Registration + Call Police 100 / Call Ambulance 108) */}
+      <Card className="border-2 border-orange-200 bg-gradient-to-r from-orange-50/70 via-white to-teal-50/70 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div>
+            <div className="font-heading font-extrabold text-sm sm:text-base text-teal-950 flex items-center gap-2">
+              <Mic className="w-4 h-4 text-orange-600" />
+              {voiceCopy.voiceHelperTitle}
+            </div>
+            <p className="text-xs text-slate-700">{voiceCopy.voiceHelperSub}</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant={showVoiceWizard ? 'secondary' : 'primary'}
+              onClick={() => {
+                const next = !showVoiceWizard;
+                setShowVoiceWizard(next);
+                if (next) speakCalmly(voiceCopy.registerSpeak, assistantLang);
+              }}
+              className="min-h-[42px]"
+            >
+              <Mic className="w-4 h-4" />
+              {showVoiceWizard ? 'Hide Voice Registration' : voiceCopy.registerTitle}
+            </Button>
+            <button
+              type="button"
+              onClick={() => {
+                speakCalmly(voiceCopy.policeSpeak, assistantLang);
+                setEmergencyCallTip({
+                  phone: '100',
+                  title: voiceCopy.policeTitle,
+                  message: voiceCopy.policeSpeak,
+                });
+              }}
+              className="min-h-[42px] px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-xs cursor-pointer"
+            >
+              <ShieldAlert className="w-4 h-4" />
+              {voiceCopy.policeTitle}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                speakCalmly(voiceCopy.ambulanceSpeak, assistantLang);
+                setEmergencyCallTip({
+                  phone: '108',
+                  title: voiceCopy.ambulanceTitle,
+                  message: voiceCopy.ambulanceSpeak,
+                });
+              }}
+              className="min-h-[42px] px-3.5 py-2 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-extrabold flex items-center gap-1.5 shadow-xs cursor-pointer"
+            >
+              <HeartPulse className="w-4 h-4" />
+              {voiceCopy.ambulanceTitle}
+            </button>
+          </div>
+        </div>
+
+        {emergencyCallTip && (
+          <div className="rounded-xl border-2 border-red-400 bg-red-50 p-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="space-y-0.5">
+              <div className="text-sm font-extrabold text-red-950">{emergencyCallTip.title}</div>
+              <div className="text-xs text-red-900">{emergencyCallTip.message}</div>
+            </div>
+            <div className="flex items-center gap-2">
+              <a
+                href={`tel:${emergencyCallTip.phone}`}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-1.5 shadow-sm"
+              >
+                <PhoneCall className="w-4 h-4" />
+                {voiceCopy.tapToCallNow}: {emergencyCallTip.phone}
+              </a>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => speakCalmly(emergencyCallTip.message, assistantLang)}
+              >
+                <Volume2 className="w-4 h-4" />
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {showVoiceWizard && (
+          <VoiceRegistrationWizard
+            lang={assistantLang}
+            meetingPoints={(events[0]?.safe_meeting_points || []).map((s) => s.name)}
+            onApplyDraft={applyDraft}
+            submitLabel={voiceCopy.fillFormBtn}
+          />
+        )}
+      </Card>
+
+      {/* Clean 3-Step Registration Flow Strip */}
+      {voiceAppliedNote && (
+        <div className="px-4 py-2.5 rounded-xl bg-emerald-50 border border-emerald-300 text-xs font-bold text-emerald-950 flex items-center gap-2">
+          <Mic className="w-4 h-4 text-emerald-700 shrink-0" />
+          <span>Voice-First Guided Onboarding applied — review member details below, check consent, and print wristbands.</span>
+        </div>
+      )}
+      <div className="grid grid-cols-3 gap-2.5">
+        {[
+          { num: '01', label: 'Family & Safe Spot', active: !issuedResult },
+          { num: '02', label: `Members (${members.length})`, active: members.some((m) => m.full_name.trim()) },
+          { num: '03', label: 'Consent & Signed QR', active: Boolean(issuedResult) || consentAccepted },
+        ].map((st) => (
+          <div
+            key={st.num}
+            className={`px-3 py-2.5 rounded-xl border text-xs flex items-center gap-2 transition ${
+              st.active ? 'bg-teal-50/80 border-teal-300 text-teal-950' : 'bg-white border-slate-200 text-slate-600'
+            }`}
+          >
+            <span
+              className={`w-6 h-6 rounded-lg font-mono font-bold text-[11px] flex items-center justify-center shrink-0 ${
+                st.active ? 'bg-teal-700 text-white' : 'bg-slate-100 text-slate-600'
+              }`}
+            >
+              {st.num}
+            </span>
+            <span className="font-bold truncate">{st.label}</span>
+          </div>
+        ))}
       </div>
 
       {showCsv && (
@@ -385,12 +570,21 @@ export function RegistrationPortal() {
             </div>
             <Button
               variant="primary"
-              onClick={() => downloadFamilyPassPdf(issuedResult.family, issuedResult.pilgrims, issuedResult.wristbands)}
+              onClick={() => downloadFamilyPassPdf(issuedResult.family, issuedResult.pilgrims, issuedResult.wristbands, issuedResult.family_qr)}
             >
               <Download className="w-4 h-4" />
               {t('reg.downloadPass')}
             </Button>
           </div>
+
+          {FAMILY_QR_V2 && issuedResult.family_qr && (
+            <UnifiedFamilyQrCard
+              family={issuedResult.family}
+              familyQr={issuedResult.family_qr}
+              pilgrims={issuedResult.pilgrims}
+              wristbands={issuedResult.wristbands}
+            />
+          )}
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {issuedResult.pilgrims.map((p) => {

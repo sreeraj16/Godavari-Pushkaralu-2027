@@ -14,14 +14,14 @@ ALTER TYPE user_role ADD VALUE IF NOT EXISTS 'traffic_officer';
 ALTER TYPE user_role ADD VALUE IF NOT EXISTS 'control_room';
 ALTER TYPE user_role ADD VALUE IF NOT EXISTS 'event_admin';
 
--- Helper functions for extended roles
+-- Helper functions for extended roles (cast ::text so safe in same transaction as ALTER TYPE ADD VALUE)
 CREATE OR REPLACE FUNCTION is_control_staff()
 RETURNS BOOLEAN
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
 AS $$
-  SELECT current_user_role() IN (
+  SELECT current_user_role()::text IN (
     'helpdesk', 'police', 'admin', 'control_room', 'event_admin', 'medical_team', 'traffic_officer'
   );
 $$;
@@ -32,7 +32,7 @@ LANGUAGE sql
 STABLE
 SECURITY DEFINER
 AS $$
-  SELECT current_user_role() IN ('admin', 'event_admin');
+  SELECT current_user_role()::text IN ('admin', 'event_admin');
 $$;
 
 -- ----------------------------------------------------------------------------
@@ -322,7 +322,7 @@ BEGIN
     COALESCE(NEW.id, OLD.id),
     jsonb_build_object('ts', now())
   );
-  RETURN NEW;
+  RETURN COALESCE(NEW, OLD);
 END;
 $$;
 
@@ -357,59 +357,83 @@ ALTER TABLE model_registry ENABLE ROW LEVEL SECURITY;
 ALTER TABLE benchmark_runs ENABLE ROW LEVEL SECURITY;
 
 -- Public / Pilgrim read limited to non-sensitive public safety data (roads, zones, public active alerts)
+DROP POLICY IF EXISTS zones_public_read ON monitoring_zones;
 CREATE POLICY zones_public_read ON monitoring_zones FOR SELECT USING (true);
+DROP POLICY IF EXISTS zones_admin_all ON monitoring_zones;
 CREATE POLICY zones_admin_all ON monitoring_zones FOR ALL USING (is_event_admin());
 
+DROP POLICY IF EXISTS roads_public_read ON roads;
 CREATE POLICY roads_public_read ON roads FOR SELECT USING (true);
+DROP POLICY IF EXISTS roads_traffic_update ON roads;
 CREATE POLICY roads_traffic_update ON roads FOR ALL USING (
-  current_user_role() IN ('traffic_officer', 'control_room', 'police', 'admin', 'event_admin')
+  current_user_role()::text IN ('traffic_officer', 'control_room', 'police', 'admin', 'event_admin')
 );
 
+DROP POLICY IF EXISTS crowd_staff_read ON crowd_events;
 CREATE POLICY crowd_staff_read ON crowd_events FOR SELECT USING (is_staff());
+DROP POLICY IF EXISTS crowd_admin_write ON crowd_events;
 CREATE POLICY crowd_admin_write ON crowd_events FOR ALL USING (is_control_staff());
 
+DROP POLICY IF EXISTS incidents_staff_read ON incidents;
 CREATE POLICY incidents_staff_read ON incidents FOR SELECT USING (
-  is_staff() OR current_user_role() IN ('medical_team', 'traffic_officer', 'control_room', 'event_admin')
+  is_staff() OR current_user_role()::text IN ('medical_team', 'traffic_officer', 'control_room', 'event_admin')
 );
+DROP POLICY IF EXISTS incidents_staff_insert ON incidents;
 CREATE POLICY incidents_staff_insert ON incidents FOR INSERT WITH CHECK (auth.uid() IS NOT NULL);
+DROP POLICY IF EXISTS incidents_control_update ON incidents;
 CREATE POLICY incidents_control_update ON incidents FOR UPDATE USING (
-  is_staff() OR current_user_role() IN ('medical_team', 'traffic_officer', 'control_room', 'event_admin')
+  is_staff() OR current_user_role()::text IN ('medical_team', 'traffic_officer', 'control_room', 'event_admin')
 );
 
+DROP POLICY IF EXISTS inc_assign_staff ON incident_assignments;
 CREATE POLICY inc_assign_staff ON incident_assignments FOR ALL USING (
-  is_staff() OR current_user_role() IN ('medical_team', 'traffic_officer', 'control_room', 'event_admin')
+  is_staff() OR current_user_role()::text IN ('medical_team', 'traffic_officer', 'control_room', 'event_admin')
 );
+DROP POLICY IF EXISTS inc_updates_staff ON incident_updates;
 CREATE POLICY inc_updates_staff ON incident_updates FOR ALL USING (
-  is_staff() OR current_user_role() IN ('medical_team', 'traffic_officer', 'control_room', 'event_admin')
+  is_staff() OR current_user_role()::text IN ('medical_team', 'traffic_officer', 'control_room', 'event_admin')
 );
 
+DROP POLICY IF EXISTS ambulances_staff_read ON ambulances;
 CREATE POLICY ambulances_staff_read ON ambulances FOR SELECT USING (
-  is_staff() OR current_user_role() IN ('medical_team', 'control_room', 'event_admin')
+  is_staff() OR current_user_role()::text IN ('medical_team', 'control_room', 'event_admin')
 );
+DROP POLICY IF EXISTS ambulances_medical_write ON ambulances;
 CREATE POLICY ambulances_medical_write ON ambulances FOR ALL USING (
-  current_user_role() IN ('medical_team', 'control_room', 'police', 'admin', 'event_admin')
+  current_user_role()::text IN ('medical_team', 'control_room', 'police', 'admin', 'event_admin')
 );
 
+DROP POLICY IF EXISTS traffic_events_read ON traffic_events;
 CREATE POLICY traffic_events_read ON traffic_events FOR SELECT USING (true);
+DROP POLICY IF EXISTS traffic_events_write ON traffic_events;
 CREATE POLICY traffic_events_write ON traffic_events FOR ALL USING (
-  current_user_role() IN ('traffic_officer', 'control_room', 'police', 'admin', 'event_admin')
+  current_user_role()::text IN ('traffic_officer', 'control_room', 'police', 'admin', 'event_admin')
 );
 
+DROP POLICY IF EXISTS alerts_read ON alerts;
 CREATE POLICY alerts_read ON alerts FOR SELECT USING (
-  is_staff() OR current_user_role() IN ('medical_team', 'traffic_officer', 'control_room', 'event_admin')
+  is_staff() OR current_user_role()::text IN ('medical_team', 'traffic_officer', 'control_room', 'event_admin')
   OR 'pilgrim' = ANY(target_roles)
 );
+DROP POLICY IF EXISTS alerts_write ON alerts;
 CREATE POLICY alerts_write ON alerts FOR ALL USING (is_control_staff());
 
+DROP POLICY IF EXISTS alert_deliv_staff ON alert_deliveries;
 CREATE POLICY alert_deliv_staff ON alert_deliveries FOR ALL USING (
-  is_staff() OR current_user_role() IN ('medical_team', 'traffic_officer', 'control_room', 'event_admin')
+  is_staff() OR current_user_role()::text IN ('medical_team', 'traffic_officer', 'control_room', 'event_admin')
 );
 
+DROP POLICY IF EXISTS outbox_control ON event_outbox;
 CREATE POLICY outbox_control ON event_outbox FOR ALL USING (is_control_staff());
-CREATE POLICY dlq_admin ON event_dead_letter FOR ALL USING (is_event_admin() OR current_user_role() = 'control_room');
+DROP POLICY IF EXISTS dlq_admin ON event_dead_letter;
+CREATE POLICY dlq_admin ON event_dead_letter FOR ALL USING (is_event_admin() OR current_user_role()::text = 'control_room');
 
+DROP POLICY IF EXISTS model_reg_read ON model_registry;
 CREATE POLICY model_reg_read ON model_registry FOR SELECT USING (is_control_staff() OR is_staff());
+DROP POLICY IF EXISTS model_reg_admin ON model_registry;
 CREATE POLICY model_reg_admin ON model_registry FOR ALL USING (is_event_admin());
 
+DROP POLICY IF EXISTS bench_read ON benchmark_runs;
 CREATE POLICY bench_read ON benchmark_runs FOR SELECT USING (is_control_staff() OR is_staff());
+DROP POLICY IF EXISTS bench_admin ON benchmark_runs;
 CREATE POLICY bench_admin ON benchmark_runs FOR ALL USING (is_event_admin());

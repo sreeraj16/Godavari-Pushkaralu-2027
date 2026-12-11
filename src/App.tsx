@@ -1,8 +1,9 @@
-import React, { Suspense, lazy, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { SangamProvider, useSangam } from '@/context/SangamContext';
 import { AppShell, type PortalTab } from '@/components/layout/AppShell';
+import { StaffLoginGate } from '@/components/layout/StaffLoginGate';
 import { LandingPortal } from '@/portals/LandingPortal';
-import { RegistrationPortal } from '@/portals/RegistrationPortal';
+import { RegistrationPortal, type VoiceFamilyDraft } from '@/portals/RegistrationPortal';
 import { PilgrimPortal } from '@/portals/PilgrimPortal';
 import { VolunteerHelpdeskPortal } from '@/portals/VolunteerHelpdeskPortal';
 import { PoliceAdminPortal } from '@/portals/PoliceAdminPortal';
@@ -18,6 +19,9 @@ const FacilityFinder = lazy(() =>
 );
 const ControlRoomDashboard = lazy(() =>
   import('@/components/intel/ControlRoomDashboard').then((m) => ({ default: m.ControlRoomDashboard }))
+);
+const QuickVoiceOverlay = lazy(() =>
+  import('@/components/assistant/QuickVoiceOverlay').then((m) => ({ default: m.QuickVoiceOverlay }))
 );
 import { SkeletonCard } from '@/components/ui/Primitives';
 import { flushOutbox, hubFetch, queueOutboxMutation } from '@/lib/backend/client';
@@ -47,8 +51,64 @@ function SangamAppInner() {
     refreshData,
     addToast,
   } = useSangam();
-  const [activeTab, setActiveTab] = useState<PortalTab>('home');
+  const [activeTab, setActiveTab] = useState<PortalTab>(() => {
+    const p = typeof window !== 'undefined' ? window.location.pathname : '/';
+    if (p.startsWith('/admin')) return 'command';
+    if (p.startsWith('/staff')) return 'volunteer';
+    return 'home';
+  });
+  const [staffMode, setStaffMode] = useState<boolean>(() => {
+    const p = typeof window !== 'undefined' ? window.location.pathname : '/';
+    return p.startsWith('/staff') || p.startsWith('/admin');
+  });
+  const [voicePrefillFamily, setVoicePrefillFamily] = useState<VoiceFamilyDraft | null>(null);
   const [assistantFocusHuman, setAssistantFocusHuman] = useState(false);
+  const [openRegVoiceNonce, setOpenRegVoiceNonce] = useState(0);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const p = window.location.pathname;
+      if (p.startsWith('/admin')) {
+        setStaffMode(true);
+        setActiveTab('command');
+      } else if (p.startsWith('/staff')) {
+        setStaffMode(true);
+        setActiveTab('volunteer');
+      } else {
+        setStaffMode(false);
+        setActiveTab('home');
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const getDefaultTabForRole = (role: string): PortalTab => {
+    if (role === 'pilgrim') return 'pilgrim';
+    if (role === 'control_room' || role === 'medical_team' || role === 'traffic_officer') return 'intel';
+    if (role === 'police' || role === 'admin' || role === 'event_admin') return 'command';
+    return 'volunteer';
+  };
+
+  const openStaffPortal = (tab: PortalTab = 'volunteer') => {
+    setStaffMode(true);
+    setActiveTab(tab);
+    const targetPath = tab === 'command' || tab === 'intel' ? '/admin' : '/staff';
+    if (typeof window !== 'undefined' && window.location.pathname !== targetPath) {
+      window.history.pushState({}, '', targetPath);
+    }
+  };
+
+  const exitStaffMode = () => {
+    setStaffMode(false);
+    setActiveTab('home');
+    if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+      window.history.pushState({}, '', '/');
+    }
+  };
+
+  const isStaffAuthorized = Boolean(user && user.role !== 'pilgrim');
+  const isOperationalTab = activeTab === 'volunteer' || activeTab === 'command' || activeTab === 'intel';
   const [scenarioOpen, setScenarioOpen] = useState(false);
   const [scenarioRunning, setScenarioRunning] = useState(false);
   const [scenarioSteps, setScenarioSteps] = useState<ScenarioStepState[]>(INITIAL_STEPS);
@@ -82,8 +142,8 @@ function SangamAppInner() {
           body: JSON.stringify({
             family: {
               leader_name: 'Venkata Narayana',
-              guardian_phone: '+919848055667',
-              emergency_contact: '+919440055667',
+              guardian_phone: '+918688662320',
+              emergency_contact: '+918688662320',
               preferred_language: 'te',
               safe_meeting_point: 'Pushkar Ghat Clock Tower Gate',
             },
@@ -334,18 +394,58 @@ function SangamAppInner() {
   };
 
   return (
-    <AppShell activeTab={activeTab} onTabChange={setActiveTab}>
+    <AppShell
+      activeTab={activeTab}
+      onTabChange={(tab) => {
+        if (tab === 'volunteer' || tab === 'command' || tab === 'intel') {
+          openStaffPortal(tab);
+        } else {
+          setActiveTab(tab);
+        }
+      }}
+      staffMode={staffMode}
+      onOpenStaffGate={() => openStaffPortal('volunteer')}
+      onExitStaffMode={exitStaffMode}
+      onRoleSwitched={(role) => {
+        if (role === 'pilgrim') {
+          exitStaffMode();
+          setActiveTab('pilgrim');
+        } else {
+          const nextTab = getDefaultTabForRole(role);
+          openStaffPortal(nextTab);
+        }
+      }}
+    >
       {loading && activeTab !== 'home' ? (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <SkeletonCard />
           <SkeletonCard />
         </div>
+      ) : (staffMode || isOperationalTab) && !isStaffAuthorized ? (
+        <StaffLoginGate
+          targetLabel={
+            activeTab === 'command'
+              ? 'Police & Admin Command'
+              : activeTab === 'intel'
+              ? 'Crowd & Safety Control Room'
+              : 'Volunteer & Help Desk'
+          }
+          onAuthenticated={(role) => {
+            openStaffPortal(getDefaultTabForRole(role));
+          }}
+          onBackPublic={exitStaffMode}
+        />
       ) : activeTab === 'home' ? (
         <LandingPortal
           onNavigate={(tab) => {
             setAssistantFocusHuman(false);
-            setActiveTab(tab);
+            if (tab === 'volunteer' || tab === 'command' || tab === 'intel') {
+              openStaffPortal(tab);
+            } else {
+              setActiveTab(tab);
+            }
           }}
+          onOpenStaffGate={() => openStaffPortal('volunteer')}
           onRunScenario={runDemoScenario}
           onContactHelpdesk={() => {
             setAssistantFocusHuman(true);
@@ -354,7 +454,14 @@ function SangamAppInner() {
         />
       ) : ASSISTANT_ENABLED && activeTab === 'assistant' ? (
         <Suspense fallback={<SkeletonCard />}>
-          <AssistantPanel onNavigate={setActiveTab} initialFocusHuman={assistantFocusHuman} />
+          <AssistantPanel
+            onNavigate={setActiveTab}
+            initialFocusHuman={assistantFocusHuman}
+            onVoiceRegisterPrefill={(draft) => {
+              setVoicePrefillFamily(draft);
+              setActiveTab('register');
+            }}
+          />
         </Suspense>
       ) : ASSISTANT_ENABLED && activeTab === 'facilities' ? (
         <Suspense fallback={<SkeletonCard />}>
@@ -365,13 +472,29 @@ function SangamAppInner() {
           <ControlRoomDashboard />
         </Suspense>
       ) : activeTab === 'register' ? (
-        <RegistrationPortal />
+        <RegistrationPortal
+          voicePrefill={voicePrefillFamily}
+          onConsumedPrefill={() => setVoicePrefillFamily(null)}
+          openVoiceNonce={openRegVoiceNonce}
+        />
       ) : activeTab === 'pilgrim' ? (
-        <PilgrimPortal />
+        <PilgrimPortal onFindFacilities={() => setActiveTab('facilities')} />
       ) : activeTab === 'volunteer' ? (
         <VolunteerHelpdeskPortal />
       ) : (
-        <PoliceAdminPortal />
+        <PoliceAdminPortal onOpenControlRoom={INTEL_ENABLED ? () => openStaffPortal('intel') : undefined} />
+      )}
+
+      {ASSISTANT_ENABLED && !staffMode && !isOperationalTab && (
+        <Suspense fallback={null}>
+          <QuickVoiceOverlay
+            onNavigate={(tab) => setActiveTab(tab)}
+            onOpenVoiceRegistration={() => {
+              setOpenRegVoiceNonce((n) => n + 1);
+              setActiveTab('register');
+            }}
+          />
+        </Suspense>
       )}
 
       <ScenarioRunnerModal
